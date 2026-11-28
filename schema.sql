@@ -185,10 +185,14 @@ CREATE TABLE IF NOT EXISTS public.tenancy_agreements (
  body text NOT NULL, status text NOT NULL DEFAULT 'draft' CHECK(status IN ('draft','issued','superseded')),
  issued_at timestamptz, created_at timestamptz NOT NULL DEFAULT now(), UNIQUE(lease_id,version)
 );
+CREATE SEQUENCE IF NOT EXISTS public.rent_receipt_number_seq START WITH 1 INCREMENT BY 1;
 CREATE TABLE IF NOT EXISTS public.rent_receipts (
  id uuid PRIMARY KEY DEFAULT gen_random_uuid(), payment_id uuid NOT NULL UNIQUE REFERENCES public.rent_payments(id),
- receipt_number text NOT NULL UNIQUE, issued_at timestamptz NOT NULL DEFAULT now()
+ receipt_number text NOT NULL UNIQUE, issued_at timestamptz NOT NULL DEFAULT now(),
+ status text NOT NULL DEFAULT 'active' CHECK(status IN ('active','reversed')), paper_receipt_number text
 );
+ALTER TABLE public.rent_receipts ADD COLUMN IF NOT EXISTS status text NOT NULL DEFAULT 'active' CHECK(status IN ('active','reversed'));
+ALTER TABLE public.rent_receipts ADD COLUMN IF NOT EXISTS paper_receipt_number text;
 DO $$
 DECLARE t text;
 BEGIN
