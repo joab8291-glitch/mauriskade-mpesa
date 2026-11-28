@@ -13,7 +13,7 @@ function smsParts(message) {
   const text = String(message || '');
   if (!text) return 0;
   const ascii = Array.from(text).every(ch => ch.charCodeAt(0) <= 127);
-  if (!ascii) return text.length <= 70 ? 1 : Math.ceil(text.length / 67);
+  if (!ascii) { const characters = Array.from(text).length; return characters <= 70 ? 1 : Math.ceil(characters / 67); }
   const septets = Array.from(text).reduce((n, ch) => n + ('^{}[]~|€'.includes(ch) || ch.charCodeAt(0) === 92 ? 2 : 1), 0);
   return septets <= 160 ? 1 : Math.ceil(septets / 153);
 }
