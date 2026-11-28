@@ -77,7 +77,7 @@ The remaining partial items are explicit boundaries, not hidden or simulated fun
 - `schema.sql` executed twice against an isolated PostgreSQL-compatible database: **idempotency passed**.
 - `node --check server.js`, `rent.js`, `rent-workflows.js`, `scripts/backup-database.js`, `scripts/recovery-drill.js`: passed.
 - Customer/admin inline JavaScript syntax checks: passed.
-- New tenancy-policy, internet-ledger and notification-template regression tests are included in PR #21 CI; latest run result pending.
+- GitHub Actions PR #21: **48 tests passed, 0 failed** (run `46156077084`); application checks passed (run `46156077080`); backup-code regression checks passed (run `46156077115`).
 - `git diff --check`: passed.
 - PDF receipt and final settlement statement generation: exercised.
 - No production customer data was altered during the isolated tests.
