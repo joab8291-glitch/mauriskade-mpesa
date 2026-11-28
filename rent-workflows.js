@@ -125,7 +125,7 @@ async function applyApprovedAction(client, approval, approver) {
   if(direction==='rent_to_internet'){
    if(amount>await rentCreditBalance(client,leaseId))throw new Error('Available rent credit is insufficient for this reallocation.');
   }else{
-   const service=(await client.query("SELECT GREATEST(0,COALESCE((SELECT sum(a.amount) FROM rent_service_allocations a JOIN rent_service_payments p ON p.id=a.payment_id WHERE p.lease_id=$1),0)+COALESCE((SELECT sum(amount) FROM rent_service_reallocations WHERE lease_id=$1 AND direction='rent_to_internet'),0)-COALESCE((SELECT sum(amount) FROM rent_service_charges WHERE lease_id=$1 AND status='active'),0)-COALESCE((SELECT sum(amount) FROM rent_service_reallocations WHERE lease_id=$1 AND direction='internet_to_rent'),0))::int credit",[leaseId])).rows[0];
+   const service=(await client.query("SELECT GREATEST(0,COALESCE((SELECT sum(amount) FROM rent_service_payments WHERE lease_id=$1),0)+COALESCE((SELECT sum(amount) FROM rent_service_reallocations WHERE lease_id=$1 AND direction='rent_to_internet'),0)-COALESCE((SELECT sum(amount) FROM rent_service_charges WHERE lease_id=$1 AND status='active'),0)-COALESCE((SELECT sum(amount) FROM rent_service_reallocations WHERE lease_id=$1 AND direction='internet_to_rent'),0))::int credit",[leaseId])).rows[0];
    if(amount>Number(service.credit||0))throw new Error('Available internet-service credit is insufficient for this reallocation.');
   }
   await client.query('INSERT INTO rent_service_reallocations(lease_id,direction,amount,approval_id,note,created_by) VALUES($1,$2,$3,$4,$5,$6)',[leaseId,direction,amount,approval.id,p.note||approval.reason,approver.id]);
@@ -347,7 +347,7 @@ function registerRentWorkflowRoutes({app,pool,env={}}){
   const charges=(await pool.query("SELECT c.*,COALESCE(a.paid,0)::int paid,GREATEST(0,c.amount-COALESCE(a.paid,0))::int balance FROM rent_service_charges c LEFT JOIN (SELECT charge_id,sum(amount) paid FROM rent_service_allocations GROUP BY charge_id) a ON a.charge_id=c.id WHERE c.lease_id=$1 ORDER BY c.due_date,c.created_at",[lease.id])).rows;
   const payments=(await pool.query('SELECT * FROM rent_service_payments WHERE lease_id=$1 ORDER BY payment_date DESC,created_at DESC',[lease.id])).rows;
   const reallocated=(await pool.query('SELECT * FROM rent_service_reallocations WHERE lease_id=$1 ORDER BY created_at DESC',[lease.id])).rows;
-  const totals=(await pool.query("SELECT COALESCE((SELECT sum(amount) FROM rent_service_charges WHERE lease_id=$1 AND status='active'),0)::int billed,COALESCE((SELECT sum(a.amount) FROM rent_service_allocations a JOIN rent_service_payments p ON p.id=a.payment_id WHERE p.lease_id=$1),0)::int paid,COALESCE((SELECT sum(CASE WHEN direction='rent_to_internet' THEN amount ELSE -amount END) FROM rent_service_reallocations WHERE lease_id=$1),0)::int transfers",[lease.id])).rows[0];
+  const totals=(await pool.query("SELECT COALESCE((SELECT sum(amount) FROM rent_service_charges WHERE lease_id=$1 AND status='active'),0)::int billed,COALESCE((SELECT sum(amount) FROM rent_service_payments WHERE lease_id=$1),0)::int paid,COALESCE((SELECT sum(CASE WHEN direction='rent_to_internet' THEN amount ELSE -amount END) FROM rent_service_reallocations WHERE lease_id=$1),0)::int transfers",[lease.id])).rows[0];
   res.json({ok:true,lease,charges,payments,reallocations:reallocated,totals,balance:Number(totals.billed)-Number(totals.paid)-Number(totals.transfers)});
  }));
  app.post(base+'/service-charges/:leaseId',manager,wrap(async(req,res)=>{
