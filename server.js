@@ -960,7 +960,7 @@ app.post('/api/admin/staff/change-password',wrap(async(req,res)=>{
   res.json({ok:true,message:'Password changed. Sign in again with your new password.'});
 }));
 app.post('/api/admin/staff/logout',wrap(async(req,res)=>{
-  const token=String(req.get('authorization')||'').replace(/^Bearer\\s+/i,'').trim();
+  const token=String(req.get('authorization')||'').replace(/^Bearer\s+/i,'').trim();
   if(token)await pool.query('DELETE FROM admin_staff_sessions WHERE token_hash=$1',[sha256(token)]);
   res.json({ok:true});
 }));
