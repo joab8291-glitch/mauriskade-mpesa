@@ -58,7 +58,7 @@ async function allocateRentPaymentInTransaction(client,id){
  await client.query("UPDATE rent_payments SET status='allocated',updated_at=now() WHERE id=$1",[id]);
 }
 
-async function rentCreditBalance(db,leaseId){const r=await db.query(`SELECT GREATEST(0,COALESCE(sum(p.amount),0)-COALESCE((SELECT sum(a.amount) FROM rent_allocations a JOIN rent_payments x ON x.id=a.payment_id WHERE x.lease_id=$1 AND x.status IN ('confirmed','allocated') AND a.reversed_at IS NULL),0)-COALESCE((SELECT sum(amount) FROM rent_credit_refunds WHERE lease_id=$1 AND status IN ('approved','paid')),0)-COALESCE((SELECT sum(amount) FROM rent_credit_transfers WHERE from_lease_id=$1 AND status='posted'),0))::int balance FROM rent_payments p WHERE p.lease_id=$1 AND p.status IN ('confirmed','allocated')`,[leaseId]);return Number(r.rows[0].balance)||0;}
+async function rentCreditBalance(db,leaseId){const r=await db.query(`SELECT GREATEST(0,COALESCE(sum(p.amount),0)-COALESCE((SELECT sum(a.amount) FROM rent_allocations a JOIN rent_payments x ON x.id=a.payment_id WHERE x.lease_id=$1 AND x.status IN ('confirmed','allocated') AND a.reversed_at IS NULL),0)-COALESCE((SELECT sum(amount) FROM rent_credit_refunds WHERE lease_id=$1 AND status IN ('approved','paid')),0)-COALESCE((SELECT sum(amount) FROM rent_credit_transfers WHERE from_lease_id=$1 AND status='posted'),0)-COALESCE((SELECT sum(amount) FROM rent_service_reallocations WHERE lease_id=$1 AND direction='rent_to_internet'),0))::int balance FROM rent_payments p WHERE p.lease_id=$1 AND p.status IN ('confirmed','allocated')`,[leaseId]);return Number(r.rows[0].balance)||0;}
 
 
 async function prorateFinalCharge(db,leaseId,endDate,actorId='system',approvalId=null){
@@ -117,6 +117,23 @@ async function applyApprovedAction(client, approval, approver) {
   if(p.settlementId){const settlement=(await client.query('SELECT status FROM rent_settlements WHERE id=$1',[p.settlementId])).rows[0];if(!settlement||settlement.status!=='settled')throw new Error('Approve the final tenancy settlement before approving its rent-credit refund.');}
   const amount=Number(p.amount);if(!money(amount))throw new Error('Rent credit refund amount is invalid.');const available=await rentCreditBalance(client,leaseId);if(amount>available)throw new Error('Available rent credit is insufficient; check allocations and existing refund reservations.');
   await client.query("INSERT INTO rent_credit_refunds(lease_id,amount,status,note,approval_id,requested_by,approved_by) VALUES($1,$2,'approved',$3,$4,$5,$6)",[leaseId,amount,p.note||approval.reason,approval.id,approval.requested_by,approver.id]);
+ }
+ if(approval.action_type==='rent_to_internet'||approval.action_type==='internet_to_rent'){
+  const amount=Number(p.amount),direction=approval.action_type;
+  if(!money(amount))throw new Error('Reallocation amount is invalid.');
+  await client.query('SELECT id FROM rent_leases WHERE id=$1 FOR UPDATE',[leaseId]);
+  if(direction==='rent_to_internet'){
+   if(amount>await rentCreditBalance(client,leaseId))throw new Error('Available rent credit is insufficient for this reallocation.');
+  }else{
+   const service=(await client.query("SELECT GREATEST(0,COALESCE((SELECT sum(amount) FROM rent_service_charges WHERE lease_id=$1 AND status='active'),0)-COALESCE((SELECT sum(a.amount) FROM rent_service_allocations a JOIN rent_service_payments p ON p.id=a.payment_id WHERE p.lease_id=$1),0)-COALESCE((SELECT sum(amount) FROM rent_service_reallocations WHERE lease_id=$1 AND direction='rent_to_internet'),0)+COALESCE((SELECT sum(amount) FROM rent_service_reallocations WHERE lease_id=$1 AND direction='internet_to_rent'),0))::int balance",[leaseId])).rows[0];
+   if(amount>Number(service.balance||0)*-1)throw new Error('Available internet-service credit is insufficient for this reallocation.');
+  }
+  await client.query('INSERT INTO rent_service_reallocations(lease_id,direction,amount,approval_id,note,created_by) VALUES($1,$2,$3,$4,$5,$6)',[leaseId,direction,amount,approval.id,p.note||approval.reason,approver.id]);
+  if(direction==='internet_to_rent'){
+   const lease=(await client.query('SELECT rent_account_ref FROM rent_leases WHERE id=$1',[leaseId])).rows[0];
+   const payment=(await client.query("INSERT INTO rent_payments(lease_id,rent_account_ref,amount,method,status,transaction_time,external_reference,verified_by,verification_note,notes,raw_payload,approval_id) VALUES($1,$2,$3,'credit_adjustment','confirmed',$7::date,$4,$5,$6,$6,jsonb_build_object('source','approved_internet_reallocation'),$8) RETURNING id",[leaseId,lease.rent_account_ref,amount,'INTERNET-CREDIT-'+approval.id,approver.id,p.note||approval.reason,today(),approval.id])).rows[0];
+   await allocateRentPaymentInTransaction(client,payment.id);
+  }
  }
  if(approval.action_type==='payment_reversal'){
   const id=String(p.paymentId||'');
@@ -309,6 +326,76 @@ function registerRentWorkflowRoutes({app,pool,env={}}){
  app.post(base+'/notices/:leaseId',managerFinance,wrap(async(req,res)=>{const title=String(req.body&&req.body.title||'').trim(),body=String(req.body&&req.body.body||'').trim();if(title.length<3||title.length>150||body.length<20||body.length>5000)return res.status(400).json({ok:false,message:'Enter a clear notice title and body (20–5,000 characters).'});const row=(await pool.query("INSERT INTO rent_formal_notices(lease_id,title,body,status,created_by) VALUES($1,$2,$3,'pending_approval',$4) RETURNING *",[req.params.leaseId,title,body,actor(req).id])).rows[0];const approval=await createApproval(pool,req,'formal_notice',req.params.leaseId,{noticeId:row.id},'Approve formal tenant notice: '+title);await pool.query('UPDATE rent_formal_notices SET approval_id=$2 WHERE id=$1',[row.id,approval.id]);res.status(201).json({ok:true,notice:row,approval});}));
  app.get(base+'/notices',managerFinance,wrap(async(_req,res)=>res.json({ok:true,items:(await pool.query('SELECT * FROM rent_formal_notices ORDER BY created_at DESC LIMIT 300')).rows})));
  app.post(base+'/notices/:id/send',managerFinance,wrap(async(req,res)=>{const row=(await pool.query("SELECT n.*,l.tenant_name,l.tenant_email,m.phone FROM rent_formal_notices n JOIN rent_leases l ON l.id=n.lease_id LEFT JOIN meters m ON m.meter_code=l.meter_code WHERE n.id=$1 AND n.status='approved'",[req.params.id])).rows[0];if(!row)return res.status(409).json({ok:false,message:'Only a second-person-approved notice can be sent.'});const channel=String(req.body&&req.body.channel||'sms'),recipient=channel==='email'?row.tenant_email:row.phone,webhook=String(env.RENT_NOTIFICATION_WEBHOOK_URL||'');if(!['sms','whatsapp','email'].includes(channel)||!recipient||!webhook)return res.status(503).json({ok:false,message:'Configure a supported delivery channel, tenant contact and notification webhook before sending.'});const msg=row.title+'\n\n'+row.body;const comm=(await pool.query("INSERT INTO rent_communication_log(lease_id,channel,recipient,message,status) VALUES($1,$2,$3,$4,'queued') RETURNING id",[row.lease_id,channel,recipient,msg])).rows[0];const headers={'content-type':'application/json'};if(env.RENT_NOTIFICATION_WEBHOOK_SECRET)headers.authorization='Bearer '+env.RENT_NOTIFICATION_WEBHOOK_SECRET;const response=await fetch(webhook,{method:'POST',headers,signal:AbortSignal.timeout(10000),body:JSON.stringify({channel,to:recipient,message:msg,metadata:{noticeId:row.id,communicationId:comm.id,deliveryCallback:env.CALLBACK_BASE_URL?`${env.CALLBACK_BASE_URL}/api/rent/notifications/delivery`:null}})});const raw=await response.text();if(!response.ok){await pool.query("UPDATE rent_communication_log SET status='failed',provider_response=$2::jsonb WHERE id=$1",[comm.id,JSON.stringify({httpStatus:response.status,body:raw.slice(0,500)})]);return res.status(502).json({ok:false,message:'The delivery provider rejected the notice. It remains approved but unsent.'});}let data={};try{data=JSON.parse(raw);}catch{}const ref=String(data.messageId||data.id||'').slice(0,200)||null;await pool.query("UPDATE rent_communication_log SET status='sent',provider_reference=$2,provider_response=$3::jsonb,sent_at=now() WHERE id=$1",[comm.id,ref,JSON.stringify(data)]);await pool.query("UPDATE rent_formal_notices SET status='sent',sent_at=now() WHERE id=$1",[row.id]);await audit(pool,req,'RENT_FORMAL_NOTICE_SENT',{noticeId:row.id,communicationId:comm.id,providerReference:ref});res.json({ok:true,status:'sent',providerReference:ref});}));
+
+
+ // Owner-configurable tenancy terms; policy text remains blank until the client approves it.
+ app.get(base+'/terms',managerFinance,wrap(async(_req,res)=>{
+  const settings=(await pool.query("SELECT notice_period_months,renewal_term_months,deposit_refund_days,deposit_policy_text,renewal_policy_text,terms_approved_by,terms_approved_at,updated_at FROM rent_settings WHERE singleton=true")).rows[0]||{};
+  res.json({ok:true,settings});
+ }));
+ app.patch(base+'/terms',owner,wrap(async(req,res)=>{
+  const b=req.body||{},notice=Number(b.noticePeriodMonths),renewal=Number(b.renewalTermMonths),refund=Number(b.depositRefundDays),deposit=String(b.depositPolicyText||'').trim(),renewalText=String(b.renewalPolicyText||'').trim();
+  if(!Number.isInteger(notice)||notice<1||notice>12||!Number.isInteger(renewal)||renewal<1||renewal>60||!Number.isInteger(refund)||refund<0||refund>180||deposit.length>3000||renewalText.length>3000)return res.status(400).json({ok:false,message:'Enter valid notice, renewal and deposit policy settings.'});
+  const row=(await pool.query("UPDATE rent_settings SET notice_period_months=$1,renewal_term_months=$2,deposit_refund_days=$3,deposit_policy_text=$4,renewal_policy_text=$5,terms_approved_by=$6,terms_approved_at=now(),updated_by=$6,updated_at=now() WHERE singleton=true RETURNING notice_period_months,renewal_term_months,deposit_refund_days,deposit_policy_text,renewal_policy_text,terms_approved_by,terms_approved_at,updated_at",[notice,renewal,refund,deposit,renewalText,actor(req).id])).rows[0];
+  await audit(pool,req,'TENANCY_TERMS_UPDATED',{entityType:'tenancy_policy',after:row});
+  res.json({ok:true,settings:row});
+ }));
+
+ // Separate internet charges and receipts; Hydro water transactions are intentionally not copied into this ledger.
+ app.get(base+'/service-ledger/:leaseId',managerFinance,wrap(async(req,res)=>{
+  const lease=(await pool.query('SELECT id,tenant_name,unit_label FROM rent_leases WHERE id=$1',[req.params.leaseId])).rows[0];if(!lease)return res.status(404).json({ok:false,message:'Tenancy not found.'});
+  const charges=(await pool.query("SELECT c.*,COALESCE(a.paid,0)::int paid,GREATEST(0,c.amount-COALESCE(a.paid,0))::int balance FROM rent_service_charges c LEFT JOIN (SELECT charge_id,sum(amount) paid FROM rent_service_allocations GROUP BY charge_id) a ON a.charge_id=c.id WHERE c.lease_id=$1 ORDER BY c.due_date,c.created_at",[lease.id])).rows;
+  const payments=(await pool.query('SELECT * FROM rent_service_payments WHERE lease_id=$1 ORDER BY payment_date DESC,created_at DESC',[lease.id])).rows;
+  const reallocated=(await pool.query('SELECT * FROM rent_service_reallocations WHERE lease_id=$1 ORDER BY created_at DESC',[lease.id])).rows;
+  const totals=(await pool.query("SELECT COALESCE((SELECT sum(amount) FROM rent_service_charges WHERE lease_id=$1 AND status='active'),0)::int billed,COALESCE((SELECT sum(a.amount) FROM rent_service_allocations a JOIN rent_service_payments p ON p.id=a.payment_id WHERE p.lease_id=$1),0)::int paid,COALESCE((SELECT sum(CASE WHEN direction='rent_to_internet' THEN amount ELSE -amount END) FROM rent_service_reallocations WHERE lease_id=$1),0)::int transfers",[lease.id])).rows[0];
+  res.json({ok:true,lease,charges,payments,reallocations:reallocated,totals,balance:Number(totals.billed)-Number(totals.paid)-Number(totals.transfers)});
+ }));
+ app.post(base+'/service-charges/:leaseId',manager,wrap(async(req,res)=>{
+  const b=req.body||{},amount=Number(b.amount),start=String(b.periodStart||''),end=String(b.periodEnd||''),due=String(b.dueDate||''),description=String(b.description||'').trim();
+  if(!money(amount)||!validDate(start)||!validDate(end)||end<start||!validDate(due)||description.length<3||description.length>160)return res.status(400).json({ok:false,message:'Enter a valid internet charge, period, due date and description.'});
+  const lease=(await pool.query("SELECT id,meter_code FROM rent_leases WHERE id=$1 AND status='active'",[req.params.leaseId])).rows[0];if(!lease)return res.status(404).json({ok:false,message:'Active tenancy not found.'});
+  const row=(await pool.query("INSERT INTO rent_service_charges(lease_id,period_start,period_end,due_date,amount,description,created_by) VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING *",[lease.id,start,end,due,amount,description,actor(req).id])).rows[0];
+  await audit(pool,req,'INTERNET_CHARGE_CREATED',{leaseId:lease.id,entityType:'internet_charge',entityId:row.id,after:row},'DONE',lease.meter_code);res.status(201).json({ok:true,charge:row});
+ }));
+ app.post(base+'/service-payments/:leaseId',finance,wrap(async(req,res)=>{
+  const b=req.body||{},amount=Number(b.amount),reference=String(b.reference||'').trim(),method=String(b.method||'mpesa'),date=String(b.paymentDate||today()),note=String(b.note||'').trim();
+  if(!money(amount)||reference.length<3||reference.length>100||!['mpesa','bank','other'].includes(method)||!validDate(date)||date>today()||note.length<5||note.length>500)return res.status(400).json({ok:false,message:'Enter verified payment amount, reference, method, date and note.'});
+  const client=await pool.connect();let payment;
+  try{await client.query('BEGIN');const lease=(await client.query("SELECT id,meter_code FROM rent_leases WHERE id=$1 FOR UPDATE",[req.params.leaseId])).rows[0];if(!lease)throw new Error('Tenancy not found.');
+   payment=(await client.query("INSERT INTO rent_service_payments(lease_id,amount,method,reference,payment_date,note,created_by) VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING *",[lease.id,amount,method,reference,date,note,actor(req).id])).rows[0];
+   let left=amount;const charges=(await client.query("SELECT c.id,c.amount-COALESCE(a.paid,0)::int balance FROM rent_service_charges c LEFT JOIN (SELECT charge_id,sum(amount) paid FROM rent_service_allocations GROUP BY charge_id) a ON a.charge_id=c.id WHERE c.lease_id=$1 AND c.status='active' AND c.due_date<=$2::date AND c.amount>COALESCE(a.paid,0) ORDER BY c.due_date,c.period_start FOR UPDATE OF c",[lease.id,date])).rows;
+   for(const c of charges){if(left<=0)break;const part=Math.min(left,Number(c.balance));if(part>0){await client.query('INSERT INTO rent_service_allocations(payment_id,charge_id,amount) VALUES($1,$2,$3)',[payment.id,c.id,part]);left-=part;}}
+   await client.query('COMMIT');
+   await audit(pool,req,'INTERNET_PAYMENT_RECORDED',{leaseId:lease.id,entityType:'internet_payment',entityId:payment.id,amount,reference,unallocatedCredit:left},'DONE',lease.meter_code);
+  }catch(e){await client.query('ROLLBACK').catch(()=>{});if(e.code==='23505')return res.status(409).json({ok:false,message:'That internet payment reference has already been recorded.'});if(e.message==='Tenancy not found.')return res.status(404).json({ok:false,message:e.message});throw e;}finally{client.release();}
+  res.status(201).json({ok:true,payment,unallocatedCredit:Math.max(0,amount-Number((await pool.query('SELECT COALESCE(sum(amount),0)::int n FROM rent_service_allocations WHERE payment_id=$1',[payment.id])).rows[0].n)});
+ }));
+ app.post(base+'/service-reallocations/:leaseId',managerFinance,wrap(async(req,res)=>{
+  const b=req.body||{},direction=String(b.direction||''),amount=Number(b.amount),note=String(b.note||'').trim();
+  if(!['rent_to_internet','internet_to_rent'].includes(direction)||!money(amount)||note.length<5||note.length>500)return res.status(400).json({ok:false,message:'Choose a valid reallocation direction, amount and reason.'});
+  const lease=(await pool.query('SELECT id FROM rent_leases WHERE id=$1',[req.params.leaseId])).rows[0];if(!lease)return res.status(404).json({ok:false,message:'Tenancy not found.'});
+  const approval=await createApproval(pool,req,direction,lease.id,{amount,note},note);
+  await audit(pool,req,'SERVICE_LEDGER_REALLOCATION_REQUESTED',{leaseId:lease.id,approvalId:approval.id,direction,amount,note});res.status(201).json({ok:true,approval});
+ }));
+
+ app.get(base+'/notifications/config',owner,wrap(async(_req,res)=>{
+  const channels=String(env.RENT_NOTIFICATION_CHANNELS||'sms').split(',').map(x=>x.trim().toLowerCase()).filter(x=>['sms','whatsapp','email'].includes(x));
+  const templates=(await pool.query('SELECT template_key,channel,enabled,approved_by,approved_at,updated_at FROM rent_notification_templates ORDER BY template_key,channel')).rows;
+  res.json({ok:true,providerConfigured:!!env.RENT_NOTIFICATION_WEBHOOK_URL,secretConfigured:!!env.RENT_NOTIFICATION_WEBHOOK_SECRET,channels,callbackConfigured:!!env.CALLBACK_BASE_URL,templates});
+ }));
+ app.get(base+'/notifications/templates',owner,wrap(async(_req,res)=>res.json({ok:true,items:(await pool.query('SELECT * FROM rent_notification_templates ORDER BY template_key,channel')).rows})));
+ app.put(base+'/notifications/templates/:key/:channel',owner,wrap(async(req,res)=>{
+  const key=String(req.params.key),channel=String(req.params.channel),body=String(req.body&&req.body.body||'').trim(),subject=String(req.body&&req.body.subject||'').trim();
+  if(!['before_due','due_today','overdue_3','overdue_7'].includes(key)||!['sms','whatsapp','email'].includes(channel)||body.length<20||body.length>2000||subject.length>150)return res.status(400).json({ok:false,message:'Enter a valid reminder template.'});
+  const row=(await pool.query("INSERT INTO rent_notification_templates(template_key,channel,subject,body,enabled,updated_by,approved_by,approved_at) VALUES($1,$2,$3,$4,false,$5,NULL,NULL) ON CONFLICT(template_key,channel) DO UPDATE SET subject=EXCLUDED.subject,body=EXCLUDED.body,enabled=false,updated_by=EXCLUDED.updated_by,updated_at=now(),approved_by=NULL,approved_at=NULL RETURNING *",[key,channel,subject,body,actor(req).id])).rows[0];
+  await audit(pool,req,'NOTIFICATION_TEMPLATE_UPDATED',{entityType:'notification_template',entityId:key+':'+channel,after:{key,channel,enabled:false}});res.json({ok:true,template:row});
+ }));
+ app.post(base+'/notifications/templates/:key/:channel/approve',owner,wrap(async(req,res)=>{
+  const row=(await pool.query('SELECT * FROM rent_notification_templates WHERE template_key=$1 AND channel=$2',[req.params.key,req.params.channel])).rows[0];if(!row)return res.status(404).json({ok:false,message:'Template not found.'});
+  if(row.updated_by===actor(req).id)return res.status(409).json({ok:false,message:'A different owner-authorized account must approve this template.'});
+  const updated=(await pool.query('UPDATE rent_notification_templates SET enabled=true,approved_by=$3,approved_at=now(),updated_at=now() WHERE template_key=$1 AND channel=$2 RETURNING *',[req.params.key,req.params.channel,actor(req).id])).rows[0];
+  await audit(pool,req,'NOTIFICATION_TEMPLATE_APPROVED',{entityType:'notification_template',entityId:req.params.key+':'+req.params.channel});res.json({ok:true,template:updated});
+ }));
 
  // Bank CSV imports are staged; importing a statement never posts a second copy of a payment.
  app.post(base+'/bank-imports',finance,wrap(async(req,res)=>{
