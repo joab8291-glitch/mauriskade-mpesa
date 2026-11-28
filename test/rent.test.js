@@ -75,3 +75,14 @@ test('a Paybill transaction code already used as a manual reference is held for 
   assert.equal(result.referenceCollision, true);
   assert.equal(calls.some(sql => sql.includes('INSERT INTO rent_payments')), false);
 });
+
+
+test('official Mauriskade receipt matches the uploaded receipt fields and spells the amount', () => {
+ const {makeOfficialRentReceiptPdf,amountInWords}=require('../rent');
+ assert.equal(amountInWords(1500),'One Thousand Five Hundred Kenya Shillings Only');
+ const pdf=makeOfficialRentReceiptPdf({receiptNumber:'MKA-2026-000001',tenantName:'Jane Tenant',unitLabel:'A-01',amount:1500,monthlyRent:1500,paymentMethod:'mpesa_stk',paymentCode:'QWERTY123',paymentReference:'RENT-A01',rentalPeriod:'2026-11-01 to 2026-11-30',paidAt:'2026-11-28T10:00:00Z',balanceDue:0});
+ assert.ok(Buffer.isBuffer(pdf));
+ assert.equal(pdf.subarray(0,8).toString(),'%PDF-1.4');
+ const body=pdf.toString('latin1');
+ for(const field of ['MAURISKADE APARTMENTS','PAYMENT RECEIPT','Received from:','House No.','Monthly Rent','Water bill/deposit','Rent deposit','Garbage fees','Security fees','Others','Total amount received in words:','One Thousand Five Hundred Kenya Shillings Only','Payment method:','Rental period:','Balance due (KSh):','Landlord/Agent signature:','cash payments not accepted'])assert.ok(body.includes(field),'missing receipt field '+field);
+});
