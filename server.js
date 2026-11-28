@@ -921,6 +921,50 @@ app.post('/api/admin/staff/login', staffLoginLimit, wrap(async (req, res) => {
 }));
 app.use('/api/admin', adminLimit, adminAuth);
 
+function requireOwnerStaffAdmin(req,res,next){
+  if(!req.adminActor || req.adminActor.role!=='owner') return res.status(403).json({ok:false,message:'Only the property owner can manage staff accounts.'});
+  next();
+}
+app.get('/api/admin/staff',requireOwnerStaffAdmin,wrap(async(_req,res)=>{
+  const items=(await pool.query('SELECT id,username,display_name,role,active,last_login_at,created_at FROM admin_staff ORDER BY created_at DESC')).rows;
+  res.json({ok:true,items});
+}));
+app.post('/api/admin/staff',requireOwnerStaffAdmin,wrap(async(req,res)=>{
+  const username=String(req.body&&req.body.username||'').trim().toLowerCase();
+  const displayName=String(req.body&&req.body.displayName||'').trim();
+  const role=String(req.body&&req.body.role||'').trim().toLowerCase();
+  if(!/^[a-z0-9][a-z0-9._-]{2,39}$/.test(username)) return res.status(400).json({ok:false,message:'Username must be 3–40 characters using letters, numbers, dots, underscores or hyphens.'});
+  if(displayName.length<2||displayName.length>100) return res.status(400).json({ok:false,message:'Enter a display name between 2 and 100 characters.'});
+  if(!['manager','finance','caretaker'].includes(role)) return res.status(400).json({ok:false,message:'Choose manager, finance or caretaker.'});
+  const temporaryPassword=genPassword(14);
+  try{
+    const item=(await pool.query('INSERT INTO admin_staff(username,display_name,password_hash,role,created_by,must_change_password) VALUES($1,$2,$3,$4,$5,true) RETURNING id,username,display_name,role,active,last_login_at,created_at',[username,displayName,await hashPassword(temporaryPassword),role,req.adminActor.username||req.adminActor.id])).rows[0];
+    res.status(201).json({ok:true,staff:item,temporaryPassword});
+  }catch(e){if(e.code==='23505')return res.status(409).json({ok:false,message:'That staff username is already in use.'});throw e;}
+}));
+app.patch('/api/admin/staff/:id',requireOwnerStaffAdmin,wrap(async(req,res)=>{
+  if(typeof req.body?.active!=='boolean') return res.status(400).json({ok:false,message:'Provide active as true or false.'});
+  const result=await pool.query('UPDATE admin_staff SET active=$2,updated_at=now() WHERE id=$1 RETURNING id,username,display_name,role,active,last_login_at,created_at',[req.params.id,req.body.active]);
+  if(!result.rowCount)return res.status(404).json({ok:false,message:'Staff account not found.'});
+  if(!req.body.active)await pool.query('DELETE FROM admin_staff_sessions WHERE staff_id=$1',[req.params.id]);
+  res.json({ok:true,staff:result.rows[0]});
+}));
+app.post('/api/admin/staff/change-password',wrap(async(req,res)=>{
+  const current=String(req.body&&req.body.currentPassword||''),next=String(req.body&&req.body.newPassword||'');
+  if(!req.adminActor||req.adminActor.source!=='staff_session')return res.status(403).json({ok:false,message:'A staff session is required.'});
+  if(next.length<12||next.length>200)return res.status(400).json({ok:false,message:'New password must be at least 12 characters.'});
+  const row=(await pool.query('SELECT id,password_hash FROM admin_staff WHERE id=$1 AND active=true',[req.adminActor.id])).rows[0];
+  if(!row||!(await verifyPassword(current,row.password_hash)))return res.status(401).json({ok:false,message:'Current password is incorrect.'});
+  await pool.query('UPDATE admin_staff SET password_hash=$2,must_change_password=false,updated_at=now() WHERE id=$1',[row.id,await hashPassword(next)]);
+  await pool.query('DELETE FROM admin_staff_sessions WHERE staff_id=$1',[row.id]);
+  res.json({ok:true,message:'Password changed. Sign in again with your new password.'});
+}));
+app.post('/api/admin/staff/logout',wrap(async(req,res)=>{
+  const token=String(req.get('authorization')||'').replace(/^Bearer\\s+/i,'').trim();
+  if(token)await pool.query('DELETE FROM admin_staff_sessions WHERE token_hash=$1',[sha256(token)]);
+  res.json({ok:true});
+}));
+
 // Catch every authenticated admin mutation, including registry/settings actions without
 // a specialized audit event. Only field names are stored; submitted values/secrets are not.
 app.use('/api/admin', (req, res, next) => {
