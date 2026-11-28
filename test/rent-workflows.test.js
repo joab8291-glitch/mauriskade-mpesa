@@ -499,3 +499,49 @@ test('new rent audit events record the authenticated actor and immutable event c
     assert.ok(event.created_at);
   } finally { await f.close(); }
 });
+
+
+test('internet service ledger stays separate and approved internet credit can move to rent', async () => {
+ const f=await fixture();try{
+  const l=await f.lease();
+  const charge=await f.call('POST','/api/admin/rent/service-charges/'+l.id,{amount:1000,description:'Internet — December',periodStart:today(),periodEnd:today(),dueDate:today()},'manager','manager-1');
+  assert.equal(charge.statusCode,201);
+  const payment=await f.call('POST','/api/admin/rent/service-payments/'+l.id,{amount:1200,method:'mpesa',reference:'INTERNET-MPESA-001',paymentDate:today(),note:'Verified against M-Pesa statement'},'finance','finance-1');
+  assert.equal(payment.statusCode,201);
+  assert.equal(payment.body.unallocatedCredit,200);
+  const request=await f.call('POST','/api/admin/rent/service-reallocations/'+l.id,{direction:'internet_to_rent',amount:150,note:'Tenant requested approved transfer of service credit'},'manager','manager-1');
+  assert.equal(request.statusCode,201);
+  const approved=await f.call('POST','/api/admin/rent/approvals/'+request.body.approval.id+'/decide',{decision:'approved',note:'Verified service credit and approved'},'finance','finance-2');
+  assert.equal(approved.statusCode,200);
+  const ledger=await f.call('GET','/api/admin/rent/service-ledger/'+l.id,{},'manager','manager-1');
+  assert.equal(ledger.body.balance,-50);
+  const rentCredit=await f.query("SELECT COALESCE(sum(amount),0)::int n FROM rent_payments WHERE lease_id=$1 AND method='credit_adjustment'",[l.id]);
+  assert.equal(rentCredit.rows[0].n,150);
+ }finally{await f.close();}
+});
+
+test('tenancy policy settings require complete owner-entered terms and are owner-only', async () => {
+ const f=await fixture();try{
+  const denied=await f.call('PATCH','/api/admin/rent/terms',{noticePeriodMonths:1,renewalTermMonths:12,depositRefundDays:30,depositPolicyText:'Deposit policy text that is sufficiently long.',renewalPolicyText:'Renewal policy text that is sufficiently long.'},'manager','manager-1');
+  assert.equal(denied.statusCode,403);
+  const saved=await f.call('PATCH','/api/admin/rent/terms',{noticePeriodMonths:1,renewalTermMonths:12,depositRefundDays:30,depositPolicyText:'Deposit is held separately and only lawful, evidenced deductions may be applied before refund.',renewalPolicyText:'Renewal is subject to written agreement, confirmation of rent and any updated terms before the renewed term begins.'},'owner','owner-1');
+  assert.equal(saved.statusCode,200);
+  assert.ok(saved.body.settings.terms_approved_at);
+  assert.equal(saved.body.settings.notice_period_months,1);
+ }finally{await f.close();}
+});
+
+test('notification drafts are disabled until separately approved by the owner', async () => {
+ const f=await fixture();try{
+  const before=await f.call('GET','/api/admin/rent/notifications/config',{},'manager','manager-1');
+  assert.equal(before.statusCode,200);
+  const draft=await f.call('PATCH','/api/admin/rent/notifications/templates/before_due/sms',{subject:'',body:'Hello {tenant_name}, your rent is due on {due_date}. Reference {rent_account_ref}.'},'manager','manager-1');
+  assert.equal(draft.statusCode,200);
+  assert.equal(draft.body.template.enabled,false);
+  const selfApprove=await f.call('POST','/api/admin/rent/notifications/templates/before_due/sms/approve',{},'owner','manager-1');
+  assert.equal(selfApprove.statusCode,409);
+  const approved=await f.call('POST','/api/admin/rent/notifications/templates/before_due/sms/approve',{},'owner','owner-1');
+  assert.equal(approved.statusCode,200);
+  assert.equal(approved.body.template.enabled,true);
+ }finally{await f.close();}
+});
