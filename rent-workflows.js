@@ -393,7 +393,7 @@ function registerRentWorkflowRoutes({app,pool,env={}}){
   const trialLimit=Math.max(0,Math.min(200,Number(env.OPENSMS_SMS_PART_LIMIT||200)||200));
   const used=Number((await pool.query("SELECT COALESCE(sum((provider_response->>'smsParts')::int),0)::int n FROM rent_communication_log WHERE provider_response->>'provider'='opensms' AND status IN ('sent','delivered')")).rows[0].n||0);
   const parts=smsParts(message);if(used+parts>trialLimit)return res.status(429).json({ok:false,message:'The configured OpenSMS SMS-part safety limit has been reached.',trialLimit,trialUsed:used,trialRemaining:Math.max(0,trialLimit-used)});
-  const sent=await sendOpenSms({apiKey:env.OPENSMS_API_TOKEN,senderId:env.OPENSMS_SENDER_ID,to,message});
+  const sent=await sendOpenSms({apiToken:env.OPENSMS_API_TOKEN,endpoint:env.OPENSMS_HTTP_URL,senderId:env.OPENSMS_SENDER_ID,to,message});
   const comm=(await pool.query("INSERT INTO rent_communication_log(channel,recipient,message,status,provider_reference,provider_response,sent_at) VALUES('sms',$1,$2,'sent',$3,$4::jsonb,now()) RETURNING id",[sent.mobile,message,sent.providerReference,JSON.stringify({...sent.response,provider:'opensms',smsParts:sent.smsParts})])).rows[0];
   await audit(pool,req,'OPENSMS_TEST_SMS_SENT',{communicationId:comm.id,providerReference:sent.providerReference,smsParts:sent.smsParts,to:sent.mobile});
   res.json({ok:true,status:'sent',providerReference:sent.providerReference,smsParts:sent.smsParts,trialLimit,trialUsed:used+sent.smsParts,trialRemaining:Math.max(0,trialLimit-used-sent.smsParts)});
@@ -519,8 +519,8 @@ async function runRentAutomation(pool,env={}){
    EXISTS(SELECT 1 FROM rent_payment_plans WHERE lease_id=$1 AND status='active' AND next_due_date>=$2::date) planned`,[job.lease_id,day])).rows[0];
   if(hold.pending||hold.reported||hold.disputed||hold.planned){await pool.query("UPDATE rent_reminder_jobs SET status='held',amount_due=$2,last_error=$3,updated_at=now() WHERE id=$1",[job.id,amount,hold.pending?'Pending payment verification':hold.reported?'Tenant reported a missing payment':hold.disputed?'Balance disputed':'Active payment plan']);continue;}
   const recipient=job.channel==='email'?job.tenant_email:job.phone;if(!recipient){await pool.query("UPDATE rent_reminder_jobs SET status='blocked_config',amount_due=$2,last_error=$3,updated_at=now() WHERE id=$1",[job.id,amount,job.channel==='email'?'Tenant email address is missing':'Tenant phone number is missing']);continue;}
-  const useBeep=job.channel==='sms'&&!!env.OPENSMS_API_TOKEN&&!!env.OPENSMS_SENDER_ID;
-  const webhook=String(env.RENT_NOTIFICATION_WEBHOOK_URL||'');if(!useBeep&&!webhook){await pool.query("UPDATE rent_reminder_jobs SET status='blocked_config',amount_due=$2,last_error='Configure OpenSMS SMS or the notification webhook',updated_at=now() WHERE id=$1",[job.id,amount]);continue;}
+  const useOpenSms=job.channel==='sms'&&!!env.OPENSMS_API_TOKEN&&!!env.OPENSMS_SENDER_ID;
+  const webhook=String(env.RENT_NOTIFICATION_WEBHOOK_URL||'');if(!useOpenSms&&!webhook){await pool.query("UPDATE rent_reminder_jobs SET status='blocked_config',amount_due=$2,last_error='Configure OpenSMS SMS or the notification webhook',updated_at=now() WHERE id=$1",[job.id,amount]);continue;}
   const period=dateText(job.period_start),dueDate=dateText(job.due_date),typeText=({before_due:'Upcoming rent reminder',due_today:'Rent due today',overdue_3:'Rent overdue by 3 days',overdue_7:'Rent overdue by 7 days'})[job.reminder_type];
   const template=(await pool.query('SELECT subject,body FROM rent_notification_templates WHERE template_key=$1 AND channel=$2 AND enabled=true AND approved_at IS NOT NULL',[job.reminder_type,job.channel])).rows[0];
   if(!template){await pool.query("UPDATE rent_reminder_jobs SET status='blocked_config',amount_due=$2,last_error='No approved notification template for this reminder/channel',updated_at=now() WHERE id=$1",[job.id,amount]);continue;}
@@ -530,11 +530,11 @@ async function runRentAutomation(pool,env={}){
   await pool.query("UPDATE rent_reminder_jobs SET status='queued',amount_due=$2,message=$3,attempts=attempts+1,last_error=NULL,updated_at=now() WHERE id=$1",[job.id,amount,message]);
   const comm=(await pool.query("INSERT INTO rent_communication_log(lease_id,reminder_job_id,channel,recipient,message,status) VALUES($1,$2,$3,$4,$5,'queued') RETURNING id",[job.lease_id,job.id,job.channel,recipient,message])).rows[0];
   try{let data={},ref=null,status='sent';
-   if(useBeep){
+   if(useOpenSms){
     const trialLimit=Math.max(0,Math.min(200,Number(env.OPENSMS_SMS_PART_LIMIT||200)||200)),parts=smsParts(message);
     const used=Number((await pool.query("SELECT COALESCE(sum((provider_response->>'smsParts')::int),0)::int n FROM rent_communication_log WHERE provider_response->>'provider'='opensms' AND status IN ('sent','delivered')")).rows[0].n||0);
-    if(used+parts>trialLimit)throw new Error('OpenSMS 200-SMS trial allowance reached; top up before sending more SMS.');
-    const sent=await sendOpenSms({apiKey:env.OPENSMS_API_TOKEN,senderId:env.OPENSMS_SENDER_ID,to:recipient,message});
+    if(used+parts>trialLimit)throw new Error('OpenSMS configured SMS-part safety limit reached.');
+    const sent=await sendOpenSms({apiToken:env.OPENSMS_API_TOKEN,endpoint:env.OPENSMS_HTTP_URL,senderId:env.OPENSMS_SENDER_ID,to:recipient,message});
     data={...sent.response,provider:'opensms',smsParts:sent.smsParts};ref=sent.providerReference;
    }else{
     const headers={'content-type':'application/json'};if(env.RENT_NOTIFICATION_WEBHOOK_SECRET)headers.authorization='Bearer '+env.RENT_NOTIFICATION_WEBHOOK_SECRET;const response=await fetch(webhook,{method:'POST',headers,signal:AbortSignal.timeout(10000),body:JSON.stringify({channel:job.channel,to:recipient,subject,message,metadata:{leaseId:job.lease_id,chargeId:job.charge_id,reminderJobId:job.id,communicationId:comm.id,deliveryCallback:env.CALLBACK_BASE_URL?env.CALLBACK_BASE_URL+'/api/rent/notifications/delivery':null}})});const raw=await response.text();try{data=JSON.parse(raw);}catch{data={body:raw.slice(0,500)};}if(!response.ok)throw new Error('Notification provider HTTP '+response.status);ref=String(data.messageId||data.id||'').slice(0,200)||null;status=data.status==='delivered'?'delivered':'sent';
