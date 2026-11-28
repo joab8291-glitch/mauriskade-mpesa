@@ -378,12 +378,12 @@ function registerRentWorkflowRoutes({app,pool,env={}}){
   await audit(pool,req,'SERVICE_LEDGER_REALLOCATION_REQUESTED',{leaseId:lease.id,approvalId:approval.id,direction,amount,note});res.status(201).json({ok:true,approval});
  }));
 
- app.get(base+'/notifications/config',owner,wrap(async(_req,res)=>{
+ app.get(base+'/notifications/config',managerFinance,wrap(async(_req,res)=>{
   const channels=String(env.RENT_NOTIFICATION_CHANNELS||'sms').split(',').map(x=>x.trim().toLowerCase()).filter(x=>['sms','whatsapp','email'].includes(x));
   const templates=(await pool.query('SELECT template_key,channel,enabled,approved_by,approved_at,updated_at FROM rent_notification_templates ORDER BY template_key,channel')).rows;
   res.json({ok:true,providerConfigured:!!env.RENT_NOTIFICATION_WEBHOOK_URL,secretConfigured:!!env.RENT_NOTIFICATION_WEBHOOK_SECRET,channels,callbackConfigured:!!env.CALLBACK_BASE_URL,templates});
  }));
- app.get(base+'/notifications/templates',owner,wrap(async(_req,res)=>res.json({ok:true,items:(await pool.query('SELECT * FROM rent_notification_templates ORDER BY template_key,channel')).rows})));
+ app.get(base+'/notifications/templates',managerFinance,wrap(async(_req,res)=>res.json({ok:true,items:(await pool.query('SELECT * FROM rent_notification_templates ORDER BY template_key,channel')).rows})));
  app.put(base+'/notifications/templates/:key/:channel',managerFinance,wrap(async(req,res)=>{
   const key=String(req.params.key),channel=String(req.params.channel),body=String(req.body&&req.body.body||'').trim(),subject=String(req.body&&req.body.subject||'').trim();
   if(!['before_due','due_today','overdue_3','overdue_7'].includes(key)||!['sms','whatsapp','email'].includes(channel)||body.length<20||body.length>2000||subject.length>150)return res.status(400).json({ok:false,message:'Enter a valid reminder template.'});
