@@ -335,7 +335,7 @@ function registerRentWorkflowRoutes({app,pool,env={}}){
  }));
  app.patch(base+'/terms',owner,wrap(async(req,res)=>{
   const b=req.body||{},notice=Number(b.noticePeriodMonths),renewal=Number(b.renewalTermMonths),refund=Number(b.depositRefundDays),deposit=String(b.depositPolicyText||'').trim(),renewalText=String(b.renewalPolicyText||'').trim();
-  if(!Number.isInteger(notice)||notice<1||notice>12||!Number.isInteger(renewal)||renewal<1||renewal>60||!Number.isInteger(refund)||refund<0||refund>180||deposit.length>3000||renewalText.length>3000)return res.status(400).json({ok:false,message:'Enter valid notice, renewal and deposit policy settings.'});
+  if(!Number.isInteger(notice)||notice<1||notice>12||!Number.isInteger(renewal)||renewal<1||renewal>60||!Number.isInteger(refund)||refund<0||refund>180||deposit.length<20||deposit.length>3000||renewalText.length<20||renewalText.length>3000)return res.status(400).json({ok:false,message:'Enter client-approved deposit and renewal policy text (20–3,000 characters each), plus valid notice, renewal and refund periods.'});
   const row=(await pool.query("UPDATE rent_settings SET notice_period_months=$1,renewal_term_months=$2,deposit_refund_days=$3,deposit_policy_text=$4,renewal_policy_text=$5,terms_approved_by=$6,terms_approved_at=now(),updated_by=$6,updated_at=now() WHERE singleton=true RETURNING notice_period_months,renewal_term_months,deposit_refund_days,deposit_policy_text,renewal_policy_text,terms_approved_by,terms_approved_at,updated_at",[notice,renewal,refund,deposit,renewalText,actor(req).id])).rows[0];
   await audit(pool,req,'TENANCY_TERMS_UPDATED',{entityType:'tenancy_policy',after:row});
   res.json({ok:true,settings:row});
