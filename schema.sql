@@ -666,3 +666,108 @@ ALTER TABLE public.rent_backup_runs DROP CONSTRAINT IF EXISTS rent_backup_runs_s
 ALTER TABLE public.rent_backup_runs ADD CONSTRAINT rent_backup_runs_status_check CHECK(status IN ('blocked_config','queued','sent','failed'));
 
 CREATE UNIQUE INDEX IF NOT EXISTS rent_payments_paper_receipt_uidx ON public.rent_payments(paper_receipt_number) WHERE paper_receipt_number IS NOT NULL AND btrim(paper_receipt_number)<>'';
+
+
+-- Configurable tenancy policy terms. Blank deposit policy is deliberately not treated as approved.
+ALTER TABLE public.rent_settings ADD COLUMN IF NOT EXISTS renewal_term_months integer NOT NULL DEFAULT 12 CHECK(renewal_term_months BETWEEN 1 AND 60);
+ALTER TABLE public.rent_settings ADD COLUMN IF NOT EXISTS deposit_refund_days integer NOT NULL DEFAULT 30 CHECK(deposit_refund_days BETWEEN 0 AND 180);
+ALTER TABLE public.rent_settings ADD COLUMN IF NOT EXISTS deposit_policy_text text NOT NULL DEFAULT '';
+ALTER TABLE public.rent_settings ADD COLUMN IF NOT EXISTS renewal_policy_text text NOT NULL DEFAULT '';
+ALTER TABLE public.rent_settings ADD COLUMN IF NOT EXISTS terms_approved_by text;
+ALTER TABLE public.rent_settings ADD COLUMN IF NOT EXISTS terms_approved_at timestamptz;
+
+-- Internet is a separate service ledger. Water/Hydro remains in its existing provider ledger.
+CREATE TABLE IF NOT EXISTS public.rent_service_charges (
+ id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+ lease_id uuid NOT NULL REFERENCES public.rent_leases(id),
+ service_type text NOT NULL DEFAULT 'internet' CHECK(service_type IN ('internet')),
+ period_start date NOT NULL,
+ period_end date NOT NULL,
+ due_date date NOT NULL,
+ amount integer NOT NULL CHECK(amount>0),
+ description text NOT NULL,
+ status text NOT NULL DEFAULT 'active' CHECK(status IN ('active','void')),
+ created_by text NOT NULL,
+ created_at timestamptz NOT NULL DEFAULT now(),
+ voided_at timestamptz,
+ UNIQUE(lease_id,service_type,period_start,description)
+);
+CREATE INDEX IF NOT EXISTS rent_service_charges_due_idx ON public.rent_service_charges(lease_id,due_date,status);
+CREATE TABLE IF NOT EXISTS public.rent_service_payments (
+ id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+ lease_id uuid NOT NULL REFERENCES public.rent_leases(id),
+ service_type text NOT NULL DEFAULT 'internet' CHECK(service_type IN ('internet')),
+ amount integer NOT NULL CHECK(amount>0),
+ method text NOT NULL CHECK(method IN ('mpesa','bank','other')),
+ reference text NOT NULL UNIQUE,
+ payment_date date NOT NULL,
+ note text NOT NULL,
+ created_by text NOT NULL,
+ created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS rent_service_payments_lease_idx ON public.rent_service_payments(lease_id,payment_date DESC);
+CREATE TABLE IF NOT EXISTS public.rent_service_allocations (
+ id bigserial PRIMARY KEY,
+ payment_id uuid NOT NULL REFERENCES public.rent_service_payments(id),
+ charge_id uuid NOT NULL REFERENCES public.rent_service_charges(id),
+ amount integer NOT NULL CHECK(amount>0),
+ created_at timestamptz NOT NULL DEFAULT now(),
+ UNIQUE(payment_id,charge_id)
+);
+CREATE TABLE IF NOT EXISTS public.rent_service_reallocations (
+ id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+ lease_id uuid NOT NULL REFERENCES public.rent_leases(id),
+ direction text NOT NULL CHECK(direction IN ('rent_to_internet','internet_to_rent')),
+ amount integer NOT NULL CHECK(amount>0),
+ approval_id uuid NOT NULL UNIQUE REFERENCES public.rent_approvals(id),
+ note text NOT NULL,
+ created_by text NOT NULL,
+ created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS rent_service_reallocations_lease_idx ON public.rent_service_reallocations(lease_id,created_at);
+
+-- Notification templates are drafts until a second authorized person approves them.
+CREATE TABLE IF NOT EXISTS public.rent_notification_templates (
+ template_key text NOT NULL,
+ channel text NOT NULL CHECK(channel IN ('sms','whatsapp','email')),
+ subject text NOT NULL DEFAULT '',
+ body text NOT NULL,
+ enabled boolean NOT NULL DEFAULT false,
+ updated_by text NOT NULL,
+ updated_at timestamptz NOT NULL DEFAULT now(),
+ approved_by text,
+ approved_at timestamptz,
+ PRIMARY KEY(template_key,channel),
+ CHECK(template_key IN ('before_due','due_today','overdue_3','overdue_7'))
+);
+DO $$
+DECLARE t text;
+BEGIN
+ FOREACH t IN ARRAY ARRAY['rent_service_charges','rent_service_payments','rent_service_allocations','rent_service_reallocations','rent_notification_templates'] LOOP
+  EXECUTE format('REVOKE ALL PRIVILEGES ON TABLE public.%I FROM PUBLIC, anon, authenticated',t);
+  EXECUTE format('ALTER TABLE public.%I ENABLE ROW LEVEL SECURITY',t);
+  IF NOT EXISTS (SELECT 1 FROM pg_policies WHERE schemaname='public' AND tablename=t AND policyname='deny_client_api_access') THEN
+   EXECUTE format('CREATE POLICY deny_client_api_access ON public.%I AS RESTRICTIVE FOR ALL TO anon, authenticated USING (false) WITH CHECK (false)',t);
+  END IF;
+ END LOOP;
+END $$;
+ALTER TABLE public.rent_approvals DROP CONSTRAINT IF EXISTS rent_approvals_action_type_check;
+ALTER TABLE public.rent_approvals ADD CONSTRAINT rent_approvals_action_type_check CHECK(action_type IN ('deposit_refund','deposit_deduction','deposit_transfer','payment_reversal','rent_adjustment','opening_balance','final_settlement','rent_writeoff','formal_notice','payment_plan','rent_credit_refund','rent_credit_transfer','rent_to_internet','internet_to_rent'));
+
+INSERT INTO public.rent_notification_templates(template_key,channel,subject,body,enabled,updated_by)
+SELECT x.template_key,x.channel,x.subject,x.body,false,'system-default'
+FROM (VALUES
+ ('before_due','sms','','Rent reminder: {tenant_name}, KSh {amount_due} is due on {due_date} for {period_start} to {period_end}. Pay using reference {rent_account_ref}. If already paid, please disregard.'),
+ ('due_today','sms','','Rent due today: {tenant_name}, KSh {amount_due} is due today for {period_start} to {period_end}. Pay using reference {rent_account_ref}. If already paid, please disregard.'),
+ ('overdue_3','sms','','Rent reminder: {tenant_name}, KSh {amount_due} remains unpaid for {period_start} to {period_end}, due {due_date}. Pay using reference {rent_account_ref} or contact management if already paid.'),
+ ('overdue_7','sms','','Rent follow-up: {tenant_name}, KSh {amount_due} remains outstanding for {period_start} to {period_end}. Please contact management about payment or an arrangement. Reference {rent_account_ref}.'),
+ ('before_due','whatsapp','Upcoming rent reminder','Hello {tenant_name}, this is a reminder that KSh {amount_due} is due on {due_date} for {period_start} to {period_end}. Use payment reference {rent_account_ref}. If you have already paid, kindly disregard this reminder.'),
+ ('due_today','whatsapp','Rent due today','Hello {tenant_name}, KSh {amount_due} is due today for {period_start} to {period_end}. Use payment reference {rent_account_ref}. If you have already paid, kindly disregard this reminder.'),
+ ('overdue_3','whatsapp','Rent payment reminder','Hello {tenant_name}, our records show KSh {amount_due} remains unpaid for {period_start} to {period_end}, due {due_date}. Please pay using reference {rent_account_ref}, or contact management if payment has already been made.'),
+ ('overdue_7','whatsapp','Rent account follow-up','Hello {tenant_name}, KSh {amount_due} remains outstanding for {period_start} to {period_end}. Please contact management to discuss payment or an arrangement. Reference {rent_account_ref}.'),
+ ('before_due','email','Upcoming rent reminder','Dear {tenant_name},\\n\\nThis is a reminder that KSh {amount_due} is due on {due_date} for the rental period {period_start} to {period_end}. Use payment reference {rent_account_ref}.\\n\\nIf you have already paid, kindly disregard this reminder.'),
+ ('due_today','email','Rent due today','Dear {tenant_name},\\n\\nKSh {amount_due} is due today for the rental period {period_start} to {period_end}. Use payment reference {rent_account_ref}.\\n\\nIf you have already paid, kindly disregard this reminder.'),
+ ('overdue_3','email','Rent payment reminder','Dear {tenant_name},\\n\\nOur records show KSh {amount_due} remains unpaid for {period_start} to {period_end}, due {due_date}. Please pay using reference {rent_account_ref}, or contact management if payment has already been made.'),
+ ('overdue_7','email','Rent account follow-up','Dear {tenant_name},\\n\\nKSh {amount_due} remains outstanding for {period_start} to {period_end}. Please contact management to discuss payment or an arrangement. Reference {rent_account_ref}.')
+) AS x(template_key,channel,subject,body)
+ON CONFLICT(template_key,channel) DO NOTHING;
