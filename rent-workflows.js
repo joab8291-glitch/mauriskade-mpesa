@@ -509,7 +509,7 @@ async function runRentAutomation(pool,env={}){
   const template=(await pool.query('SELECT subject,body FROM rent_notification_templates WHERE template_key=$1 AND channel=$2 AND enabled=true AND approved_at IS NOT NULL',[job.reminder_type,job.channel])).rows[0];
   if(!template){await pool.query("UPDATE rent_reminder_jobs SET status='blocked_config',amount_due=$2,last_error='No approved notification template for this reminder/channel',updated_at=now() WHERE id=$1",[job.id,amount]);continue;}
   const vars={tenant_name:String(job.tenant_name||''),rent_account_ref:String(job.rent_account_ref||''),amount_due:amount.toLocaleString('en-KE'),period_start:period,period_end:dateText(job.period_end),due_date:dueDate};
-  const render=value=>String(value||'').replace(/\\{(tenant_name|rent_account_ref|amount_due|period_start|period_end|due_date)\\}/g,(_,key)=>vars[key]);
+  const render=value=>String(value||'').replace(/\{(tenant_name|rent_account_ref|amount_due|period_start|period_end|due_date)\}/g,(_,key)=>vars[key]);
   const message=render(template.body),subject=render(template.subject);
   await pool.query("UPDATE rent_reminder_jobs SET status='queued',amount_due=$2,message=$3,attempts=attempts+1,last_error=NULL,updated_at=now() WHERE id=$1",[job.id,amount,message]);
   const comm=(await pool.query("INSERT INTO rent_communication_log(lease_id,reminder_job_id,channel,recipient,message,status) VALUES($1,$2,$3,$4,$5,'queued') RETURNING id",[job.lease_id,job.id,job.channel,recipient,message])).rows[0];
