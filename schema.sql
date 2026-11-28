@@ -753,3 +753,21 @@ BEGIN
 END $$;
 ALTER TABLE public.rent_approvals DROP CONSTRAINT IF EXISTS rent_approvals_action_type_check;
 ALTER TABLE public.rent_approvals ADD CONSTRAINT rent_approvals_action_type_check CHECK(action_type IN ('deposit_refund','deposit_deduction','deposit_transfer','payment_reversal','rent_adjustment','opening_balance','final_settlement','rent_writeoff','formal_notice','payment_plan','rent_credit_refund','rent_credit_transfer','rent_to_internet','internet_to_rent'));
+
+INSERT INTO public.rent_notification_templates(template_key,channel,subject,body,enabled,updated_by)
+SELECT x.template_key,x.channel,x.subject,x.body,false,'system-default'
+FROM (VALUES
+ ('before_due','sms','','Rent reminder: {tenant_name}, KSh {amount_due} is due on {due_date} for {period_start} to {period_end}. Pay using reference {rent_account_ref}. If already paid, please disregard.'),
+ ('due_today','sms','','Rent due today: {tenant_name}, KSh {amount_due} is due today for {period_start} to {period_end}. Pay using reference {rent_account_ref}. If already paid, please disregard.'),
+ ('overdue_3','sms','','Rent reminder: {tenant_name}, KSh {amount_due} remains unpaid for {period_start} to {period_end}, due {due_date}. Pay using reference {rent_account_ref} or contact management if already paid.'),
+ ('overdue_7','sms','','Rent follow-up: {tenant_name}, KSh {amount_due} remains outstanding for {period_start} to {period_end}. Please contact management about payment or an arrangement. Reference {rent_account_ref}.'),
+ ('before_due','whatsapp','Upcoming rent reminder','Hello {tenant_name}, this is a reminder that KSh {amount_due} is due on {due_date} for {period_start} to {period_end}. Use payment reference {rent_account_ref}. If you have already paid, kindly disregard this reminder.'),
+ ('due_today','whatsapp','Rent due today','Hello {tenant_name}, KSh {amount_due} is due today for {period_start} to {period_end}. Use payment reference {rent_account_ref}. If you have already paid, kindly disregard this reminder.'),
+ ('overdue_3','whatsapp','Rent payment reminder','Hello {tenant_name}, our records show KSh {amount_due} remains unpaid for {period_start} to {period_end}, due {due_date}. Please pay using reference {rent_account_ref}, or contact management if payment has already been made.'),
+ ('overdue_7','whatsapp','Rent account follow-up','Hello {tenant_name}, KSh {amount_due} remains outstanding for {period_start} to {period_end}. Please contact management to discuss payment or an arrangement. Reference {rent_account_ref}.'),
+ ('before_due','email','Upcoming rent reminder','Dear {tenant_name},\\n\\nThis is a reminder that KSh {amount_due} is due on {due_date} for the rental period {period_start} to {period_end}. Use payment reference {rent_account_ref}.\\n\\nIf you have already paid, kindly disregard this reminder.'),
+ ('due_today','email','Rent due today','Dear {tenant_name},\\n\\nKSh {amount_due} is due today for the rental period {period_start} to {period_end}. Use payment reference {rent_account_ref}.\\n\\nIf you have already paid, kindly disregard this reminder.'),
+ ('overdue_3','email','Rent payment reminder','Dear {tenant_name},\\n\\nOur records show KSh {amount_due} remains unpaid for {period_start} to {period_end}, due {due_date}. Please pay using reference {rent_account_ref}, or contact management if payment has already been made.'),
+ ('overdue_7','email','Rent account follow-up','Dear {tenant_name},\\n\\nKSh {amount_due} remains outstanding for {period_start} to {period_end}. Please contact management to discuss payment or an arrangement. Reference {rent_account_ref}.')
+) AS x(template_key,channel,subject,body)
+ON CONFLICT(template_key,channel) DO NOTHING;
