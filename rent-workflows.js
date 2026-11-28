@@ -384,7 +384,7 @@ function registerRentWorkflowRoutes({app,pool,env={}}){
   res.json({ok:true,providerConfigured:!!env.RENT_NOTIFICATION_WEBHOOK_URL,secretConfigured:!!env.RENT_NOTIFICATION_WEBHOOK_SECRET,channels,callbackConfigured:!!env.CALLBACK_BASE_URL,templates});
  }));
  app.get(base+'/notifications/templates',managerFinance,wrap(async(_req,res)=>res.json({ok:true,items:(await pool.query('SELECT * FROM rent_notification_templates ORDER BY template_key,channel')).rows})));
- app.put(base+'/notifications/templates/:key/:channel',managerFinance,wrap(async(req,res)=>{
+ app.patch(base+'/notifications/templates/:key/:channel',managerFinance,wrap(async(req,res)=>{
   const key=String(req.params.key),channel=String(req.params.channel),body=String(req.body&&req.body.body||'').trim(),subject=String(req.body&&req.body.subject||'').trim();
   if(!['before_due','due_today','overdue_3','overdue_7'].includes(key)||!['sms','whatsapp','email'].includes(channel)||body.length<20||body.length>2000||subject.length>150)return res.status(400).json({ok:false,message:'Enter a valid reminder template.'});
   const row=(await pool.query("INSERT INTO rent_notification_templates(template_key,channel,subject,body,enabled,updated_by,approved_by,approved_at) VALUES($1,$2,$3,$4,false,$5,NULL,NULL) ON CONFLICT(template_key,channel) DO UPDATE SET subject=EXCLUDED.subject,body=EXCLUDED.body,enabled=false,updated_by=EXCLUDED.updated_by,updated_at=now(),approved_by=NULL,approved_at=NULL RETURNING *",[key,channel,subject,body,actor(req).id])).rows[0];
