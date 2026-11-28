@@ -229,10 +229,14 @@ function registerRentRoutes({app,pool,requireUser,requireReady,normPhone,darajaP
   await generateCharges(pool,l.id);
   const charges=(await pool.query('SELECT c.id,c.period_start,c.period_end,c.due_date,c.amount,(c.due_date<$2::date) AS overdue,COALESCE(sum(a.amount),0)::int paid,(c.amount-COALESCE(sum(a.amount),0))::int balance FROM rent_charges c LEFT JOIN rent_allocations a ON a.charge_id=c.id AND a.reversed_at IS NULL WHERE c.lease_id=$1 AND c.voided_at IS NULL GROUP BY c.id ORDER BY c.period_start DESC LIMIT 36',[l.id,todayNairobi()])).rows;
   const payments=(await pool.query("SELECT p.id,p.amount,p.method,p.status,p.mpesa_receipt,p.external_reference,p.created_at,r.id receipt_id,r.receipt_number,r.status receipt_status FROM rent_payments p LEFT JOIN rent_receipts r ON r.payment_id=p.id WHERE p.lease_id=$1 AND p.method<>'credit_adjustment' ORDER BY p.created_at DESC LIMIT 50",[l.id])).rows;
-  const credit=(await pool.query("SELECT GREATEST(0,COALESCE(sum(p.amount),0)-COALESCE((SELECT sum(a.amount) FROM rent_allocations a JOIN rent_payments x ON x.id=a.payment_id WHERE x.lease_id=$1 AND x.status IN ('confirmed','allocated') AND a.reversed_at IS NULL),0)-COALESCE((SELECT sum(amount) FROM rent_credit_refunds WHERE lease_id=$1 AND status IN ('approved','paid')),0)-COALESCE((SELECT sum(amount) FROM rent_credit_transfers WHERE from_lease_id=$1 AND status='posted'),0)) n FROM rent_payments p WHERE p.lease_id=$1 AND p.status IN ('confirmed','allocated')",[l.id])).rows[0].n;
+  const credit=(await pool.query("SELECT GREATEST(0,COALESCE(sum(p.amount),0)-COALESCE((SELECT sum(a.amount) FROM rent_allocations a JOIN rent_payments x ON x.id=a.payment_id WHERE x.lease_id=$1 AND x.status IN ('confirmed','allocated') AND a.reversed_at IS NULL),0)-COALESCE((SELECT sum(amount) FROM rent_credit_refunds WHERE lease_id=$1 AND status IN ('approved','paid')),0)-COALESCE((SELECT sum(amount) FROM rent_credit_transfers WHERE from_lease_id=$1 AND status='posted'),0)-COALESCE((SELECT sum(amount) FROM rent_service_reallocations WHERE lease_id=$1 AND direction='rent_to_internet'),0)) n FROM rent_payments p WHERE p.lease_id=$1 AND p.status IN ('confirmed','allocated')",[l.id])).rows[0].n;
   const arrears=(await pool.query("SELECT COALESCE(sum(c.amount-COALESCE(a.paid,0)),0)::bigint n FROM rent_charges c LEFT JOIN (SELECT charge_id,sum(amount) paid FROM rent_allocations WHERE reversed_at IS NULL GROUP BY charge_id) a ON a.charge_id=c.id WHERE c.lease_id=$1 AND c.voided_at IS NULL AND c.due_date<$2::date AND c.amount>COALESCE(a.paid,0)",[l.id,todayNairobi()])).rows[0].n;
   const agreement=(await pool.query("SELECT id,title,version,issued_at,split_part(body,'|',2) AS file_mime,split_part(body,'|',3) AS file_name FROM tenancy_agreements WHERE lease_id=$1 AND status='issued' AND body LIKE 'MAURISKADE_AGREEMENT_FILE_V1%' ORDER BY version DESC LIMIT 1",[l.id])).rows[0]||null;
-  res.json({ok:true,lease:l,charges,payments,agreement,credit:Number(credit)||0,paybill:mpesaShortcode,arrears:Number(arrears)||0});
+  const internetCharges=(await pool.query("SELECT c.id,c.description,c.period_start,c.period_end,c.due_date,c.amount,COALESCE(a.paid,0)::int paid,GREATEST(0,c.amount-COALESCE(a.paid,0))::int balance FROM rent_service_charges c LEFT JOIN (SELECT charge_id,sum(amount) paid FROM rent_service_allocations GROUP BY charge_id) a ON a.charge_id=c.id WHERE c.lease_id=$1 AND c.status='active' ORDER BY c.due_date DESC LIMIT 36",[l.id])).rows;
+  const internetSummary=(await pool.query("SELECT COALESCE((SELECT sum(amount) FROM rent_service_charges WHERE lease_id=$1 AND status='active'),0)::int billed,COALESCE((SELECT sum(amount) FROM rent_service_payments WHERE lease_id=$1),0)::int paid,COALESCE((SELECT sum(CASE WHEN direction='rent_to_internet' THEN amount ELSE -amount END) FROM rent_service_reallocations WHERE lease_id=$1),0)::int transfers",[l.id])).rows[0];
+  const internetBalance=Number(internetSummary.billed)-Number(internetSummary.paid)-Number(internetSummary.transfers);
+  res.json({ok:true,lease:l,charges,payments,agreement,credit:Number(credit)||0,paybill:mpesaShortcode,arrears:Number(arrears)||0,internet:{charges:internetCharges,billed:Number(internetSummary.billed),paid:Number(internetSummary.paid),balance:internetBalance,credit:Math.max(0,-internetBalance),amountDue:Math.max(0,internetBalance)}});
+
  }));
  app.get('/api/me/rent/statement',...customer,wrap(async(req,res)=>{
   const l=await customerLease(pool,req.user);if(!l)return res.json({ok:true,lease:null,entries:[],balance:0});
@@ -249,6 +253,16 @@ function registerRentRoutes({app,pool,requireUser,requireReady,normPhone,darajaP
   ) ledger ORDER BY date,CASE WHEN amount>0 THEN 0 ELSE 1 END`,[l.id])).rows;
   let balance=0;const entries=rows.map(x=>{balance+=Number(x.amount);return {...x,running_balance:balance};});
   res.json({ok:true,lease:{tenant_name:l.tenant_name,unit_label:l.unit_label,rent_account_ref:l.rent_account_ref},entries,balance,credit:Math.max(0,-balance),amount_due:Math.max(0,balance)});
+ }));
+ app.get('/api/me/rent/internet-statement',...customer,wrap(async(req,res)=>{
+  const l=await customerLease(pool,req.user);if(!l)return res.json({ok:true,lease:null,entries:[],balance:0,credit:0,amountDue:0});
+  const rows=(await pool.query(`SELECT date,description,amount,reference FROM (
+   SELECT c.due_date::date date,c.description, c.amount::bigint amount,NULL::text reference FROM rent_service_charges c WHERE c.lease_id=$1 AND c.status='active'
+   UNION ALL SELECT p.payment_date::date,'Internet payment',-p.amount::bigint,p.reference FROM rent_service_payments p WHERE p.lease_id=$1
+   UNION ALL SELECT r.created_at::date,CASE WHEN r.direction='rent_to_internet' THEN 'Approved rent credit transferred to internet' ELSE 'Approved internet credit transferred to rent' END,CASE WHEN r.direction='rent_to_internet' THEN -r.amount::bigint ELSE r.amount::bigint END,NULL::text FROM rent_service_reallocations r WHERE r.lease_id=$1
+  ) ledger ORDER BY date,CASE WHEN amount>0 THEN 0 ELSE 1 END`,[l.id])).rows;
+  let balance=0;const entries=rows.map(x=>{balance+=Number(x.amount);return {...x,running_balance:balance};});
+  res.json({ok:true,lease:{tenant_name:l.tenant_name,unit_label:l.unit_label},entries,balance,credit:Math.max(0,-balance),amountDue:Math.max(0,balance)});
  }));
  app.post('/api/me/rent/pay',...customer,...(payLimit?[payLimit]:[]),wrap(async(req,res)=>{
   const amount=Number(req.body&&req.body.amount),phone=normPhone(req.body&&req.body.phone);
