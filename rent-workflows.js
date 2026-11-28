@@ -368,7 +368,7 @@ function registerRentWorkflowRoutes({app,pool,env={}}){
    await client.query('COMMIT');
    await audit(pool,req,'INTERNET_PAYMENT_RECORDED',{leaseId:lease.id,entityType:'internet_payment',entityId:payment.id,amount,reference,unallocatedCredit:left},'DONE',lease.meter_code);
   }catch(e){await client.query('ROLLBACK').catch(()=>{});if(e.code==='23505')return res.status(409).json({ok:false,message:'That internet payment reference has already been recorded.'});if(e.message==='Tenancy not found.')return res.status(404).json({ok:false,message:e.message});throw e;}finally{client.release();}
-  res.status(201).json({ok:true,payment,unallocatedCredit:Math.max(0,amount-Number((await pool.query('SELECT COALESCE(sum(amount),0)::int n FROM rent_service_allocations WHERE payment_id=$1',[payment.id])).rows[0].n)});
+  res.status(201).json({ok:true,payment,unallocatedCredit:Math.max(0,amount-Number((await pool.query('SELECT COALESCE(sum(amount),0)::int n FROM rent_service_allocations WHERE payment_id=$1',[payment.id])).rows[0].n))});
  }));
  app.post(base+'/service-reallocations/:leaseId',managerFinance,wrap(async(req,res)=>{
   const b=req.body||{},direction=String(b.direction||''),amount=Number(b.amount),note=String(b.note||'').trim();
