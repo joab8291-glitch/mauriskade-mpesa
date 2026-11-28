@@ -68,7 +68,7 @@ async function createReceipt(pool,id){
  if(!p||!p.lease_id||!['confirmed','allocated'].includes(p.status)||p.method==='credit_adjustment'||p.status==='reversed')return;
  const existing=(await pool.query('SELECT id FROM rent_receipts WHERE payment_id=$1',[id])).rows[0];if(existing)return;
  const seq=(await pool.query("SELECT nextval('public.rent_receipt_number_seq')::bigint n")).rows[0].n;
- const year=new Date(p.transaction_time||p.created_at||Date.now()).toLocaleDateString('en-CA',{timeZone:'Africa/Nairobi'}).slice(0,4);
+ const year=(await pool.query("SELECT to_char(COALESCE($1::timestamptz,now()) AT TIME ZONE 'Africa/Nairobi','YYYY') year",[p.transaction_time||p.created_at||null])).rows[0].year;
  const n='MKA-'+year+'-'+String(seq).padStart(6,'0');
  await pool.query('INSERT INTO rent_receipts(payment_id,receipt_number,paper_receipt_number) VALUES($1,$2,$3) ON CONFLICT(payment_id) DO NOTHING',[id,n,p.paper_receipt_number||null]);
 }
@@ -205,6 +205,7 @@ function makeOfficialRentReceiptPdf(d) {
  txt('Balance due (KSh):',48,689,9,true);txt(money(d.balanceDue),145,689,10,true);
  txt('Landlord/Agent signature:',325,689,9,true);ln(450,710,548,710);
  txt(d.issuedBy?'Issued by: '+d.issuedBy:'',48,738,8);
+ if(d.reversed){rect(48,714,500,18,'1 0.91 0.91');txt('REVERSED — NOT VALID AS PROOF OF PAYMENT',55,718,8,true);}
  txt('Note: cash payments not accepted',48,765,8,true);
  txt('With thanks',470,765,8,true);
  const stream=ops.join(nl);
@@ -269,27 +270,27 @@ function registerRentRoutes({app,pool,requireUser,requireReady,normPhone,darajaP
  }));
  app.get('/api/me/rent/payment/:id',...customer,wrap(async(req,res)=>{const lease=await customerLease(pool,req.user);const p=lease?(await pool.query('SELECT id,status,amount,mpesa_receipt,created_at FROM rent_payments WHERE id=$1 AND lease_id=$2',[req.params.id,lease.id])).rows[0]:null;if(!p)return res.status(404).json({ok:false,message:'Rent payment not found.'});res.json({ok:true,payment:p});}));
  app.get('/api/me/rent/receipt/:id',...customer,wrap(async(req,res)=>{
-  const lease=await customerLease(pool,req.user);const p=lease?(await pool.query('SELECT p.*,r.receipt_number,l.tenant_name,l.unit_label,l.rent_account_ref FROM rent_payments p JOIN rent_receipts r ON r.payment_id=p.id JOIN rent_leases l ON l.id=p.lease_id WHERE r.id=$1 AND l.id=$2',[req.params.id,lease.id])).rows[0]:null;if(!p)return res.status(404).send('Receipt not found');
+  const lease=await customerLease(pool,req.user);const p=lease?(await pool.query('SELECT p.*,r.receipt_number,r.status receipt_status,l.tenant_name,l.unit_label,l.rent_account_ref FROM rent_payments p JOIN rent_receipts r ON r.payment_id=p.id JOIN rent_leases l ON l.id=p.lease_id WHERE r.id=$1 AND l.id=$2',[req.params.id,lease.id])).rows[0]:null;if(!p)return res.status(404).send('Receipt not found');
   const allocations=(await pool.query('SELECT c.period_start,c.period_end,a.amount FROM rent_allocations a JOIN rent_charges c ON c.id=a.charge_id WHERE a.payment_id=$1 AND a.reversed_at IS NULL ORDER BY c.period_start',[p.id])).rows;
   const allocated=allocations.reduce((n,a)=>n+Number(a.amount),0);
   const due=(await pool.query("SELECT GREATEST(0,COALESCE(sum(c.amount-COALESCE(a.paid,0)),0))::int balance FROM rent_charges c LEFT JOIN (SELECT charge_id,sum(amount) paid FROM rent_allocations WHERE reversed_at IS NULL GROUP BY charge_id) a ON a.charge_id=c.id WHERE c.lease_id=$1 AND c.voided_at IS NULL",[p.lease_id])).rows[0].balance;
   const rentalPeriod=allocations.length?dateOnly(allocations[0].period_start)+' to '+dateOnly(allocations[allocations.length-1].period_end):'Rent account credit';
-  const pdf=makeOfficialRentReceiptPdf({receiptNumber:p.receipt_number,tenantName:p.tenant_name,unitLabel:p.unit_label,amount:p.amount,monthlyRent:allocated,waterBill:0,rentDeposit:0,garbageFees:0,securityFees:0,others:0,paymentMethod:p.method,paymentCode:p.mpesa_receipt||'',paymentReference:p.external_reference||p.rent_account_ref,rentalPeriod,paidAt:p.transaction_time||p.created_at,balanceDue:due,issuedBy:req.adminActor?.displayName||'Mauriskade Management'});
+  const pdf=makeOfficialRentReceiptPdf({receiptNumber:p.receipt_number,tenantName:p.tenant_name,unitLabel:p.unit_label,amount:p.amount,monthlyRent:allocated,waterBill:0,rentDeposit:0,garbageFees:0,securityFees:0,others:0,paymentMethod:p.method,paymentCode:p.mpesa_receipt||'',paymentReference:p.external_reference||p.rent_account_ref,rentalPeriod,paidAt:p.transaction_time||p.created_at,balanceDue:due,issuedBy:req.adminActor?.displayName||'Mauriskade Management',reversed:p.status==='reversed'||p.receipt_status==='reversed'});
   res.setHeader('Content-Type','application/pdf');
   res.setHeader('Content-Disposition','attachment; filename="'+p.receipt_number+'.pdf"');
   res.send(pdf);
  }));
  app.get(admin+'/receipts',wrap(async(_req,res)=>{
-  const items=(await pool.query(\`SELECT r.id receipt_id,r.receipt_number,r.issued_at,r.status receipt_status,p.id payment_id,p.amount,p.method,p.status payment_status,p.mpesa_receipt,p.external_reference,p.transaction_time,p.created_at,l.tenant_name,l.unit_label,l.rent_account_ref FROM rent_receipts r JOIN rent_payments p ON p.id=r.payment_id LEFT JOIN rent_leases l ON l.id=p.lease_id ORDER BY r.issued_at DESC LIMIT 500\`)).rows;
+  const items=(await pool.query(`SELECT r.id receipt_id,r.receipt_number,r.issued_at,r.status receipt_status,p.id payment_id,p.amount,p.method,p.status payment_status,p.mpesa_receipt,p.external_reference,p.transaction_time,p.created_at,l.tenant_name,l.unit_label,l.rent_account_ref FROM rent_receipts r JOIN rent_payments p ON p.id=r.payment_id LEFT JOIN rent_leases l ON l.id=p.lease_id ORDER BY r.issued_at DESC LIMIT 500`)).rows;
   res.json({ok:true,items});
  }));
  app.get(admin+'/receipts/:id/pdf',wrap(async(req,res)=>{
-  const p=(await pool.query(\`SELECT p.*,r.id receipt_id,r.receipt_number,r.status receipt_status,l.tenant_name,l.unit_label,l.rent_account_ref FROM rent_receipts r JOIN rent_payments p ON p.id=r.payment_id LEFT JOIN rent_leases l ON l.id=p.lease_id WHERE r.id=$1\`,[req.params.id])).rows[0];
+  const p=(await pool.query(`SELECT p.*,r.id receipt_id,r.receipt_number,r.status receipt_status,l.tenant_name,l.unit_label,l.rent_account_ref FROM rent_receipts r JOIN rent_payments p ON p.id=r.payment_id LEFT JOIN rent_leases l ON l.id=p.lease_id WHERE r.id=$1`,[req.params.id])).rows[0];
   if(!p)return res.status(404).send('Official receipt not found');
   const allocations=(await pool.query('SELECT c.period_start,c.period_end,a.amount FROM rent_allocations a JOIN rent_charges c ON c.id=a.charge_id WHERE a.payment_id=$1 AND a.reversed_at IS NULL ORDER BY c.period_start',[p.id])).rows;
   const allocated=allocations.reduce((n,a)=>n+Number(a.amount),0);
   const due=(await pool.query("SELECT GREATEST(0,COALESCE(sum(c.amount-COALESCE(a.paid,0)),0))::int balance FROM rent_charges c LEFT JOIN (SELECT charge_id,sum(amount) paid FROM rent_allocations WHERE reversed_at IS NULL GROUP BY charge_id) a ON a.charge_id=c.id WHERE c.lease_id=$1 AND c.voided_at IS NULL",[p.lease_id])).rows[0].balance;
-  const pdf=makeOfficialRentReceiptPdf({receiptNumber:p.receipt_number,tenantName:p.tenant_name,unitLabel:p.unit_label,amount:p.amount,monthlyRent:allocated,waterBill:0,rentDeposit:0,garbageFees:0,securityFees:0,others:0,paymentMethod:p.method,paymentCode:p.mpesa_receipt||'',paymentReference:p.external_reference||p.rent_account_ref,rentalPeriod:allocations.length?dateOnly(allocations[0].period_start)+' to '+dateOnly(allocations[allocations.length-1].period_end):'Rent account credit',paidAt:p.transaction_time||p.created_at,balanceDue:due,issuedBy:req.adminActor?.displayName||'Mauriskade Management'});
+  const pdf=makeOfficialRentReceiptPdf({receiptNumber:p.receipt_number,tenantName:p.tenant_name,unitLabel:p.unit_label,amount:p.amount,monthlyRent:allocated,waterBill:0,rentDeposit:0,garbageFees:0,securityFees:0,others:0,paymentMethod:p.method,paymentCode:p.mpesa_receipt||'',paymentReference:p.external_reference||p.rent_account_ref,rentalPeriod:allocations.length?dateOnly(allocations[0].period_start)+' to '+dateOnly(allocations[allocations.length-1].period_end):'Rent account credit',paidAt:p.transaction_time||p.created_at,balanceDue:due,issuedBy:req.adminActor?.displayName||'Mauriskade Management',reversed:p.status==='reversed'||p.receipt_status==='reversed'});
   if(p.status==='reversed'||p.receipt_status==='reversed')res.setHeader('X-Receipt-Status','REVERSED');
   res.setHeader('Content-Type','application/pdf');res.setHeader('Content-Disposition','inline; filename="'+p.receipt_number+'.pdf"');res.send(pdf);
  }));
