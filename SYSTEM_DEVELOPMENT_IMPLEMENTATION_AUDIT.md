@@ -72,7 +72,7 @@ The remaining partial items are explicit boundaries, not hidden or simulated fun
 
 ## Validation performed
 
-- `npm test`: **32 passed, 0 failed** on PR #15; the three new recovery-drill unit tests cover latest-archive selection, invalid listings and the production-target guard.
+- `npm test`: **48 passed, 0 failed** on PR #21 (run `46156077084`); this includes the internet service ledger, approved cross-ledger transfer, owner tenancy policy and notification-template approval regression tests.
 - Independent recovery drill: **passed** in GitHub Actions run [#46142582788](https://github.com/joab8291-glitch/mauriskade-mpesa/actions/runs/46142582788). The workflow downloaded the actual private Storage archive, decrypted it, and completed a restore into a fresh PostgreSQL 17 `recovery_drill` database; verification reported 35 tables, 92 indexes, 2 sequences, 35 RLS policies and 9 key tables.
 - `schema.sql` executed twice against an isolated PostgreSQL-compatible database: **idempotency passed**.
 - `node --check server.js`, `rent.js`, `rent-workflows.js`, `scripts/backup-database.js`, `scripts/recovery-drill.js`: passed.
