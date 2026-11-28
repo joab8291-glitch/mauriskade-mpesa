@@ -3,9 +3,9 @@
 const DEFAULT_ENDPOINT = 'https://www.opensms.co.ke/api/http/sms/send';
 
 function normalizeKenyanMobile(value) {
-  const digits = String(value || '').replace(/[\\s()+-]/g, '');
-  if (/^0[17]\\d{8}$/.test(digits)) return '254' + digits.slice(1);
-  if (/^254[17]\\d{8}$/.test(digits)) return digits;
+  const digits = String(value || '').replace(/[\s()+-]/g, '');
+  if (/^0[17]\d{8}$/.test(digits)) return '254' + digits.slice(1);
+  if (/^254[17]\d{8}$/.test(digits)) return digits;
   throw new Error('Enter a valid Kenyan mobile number (07… or 01…).');
 }
 
