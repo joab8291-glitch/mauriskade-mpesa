@@ -249,6 +249,8 @@ function registerRentRoutes({app,pool,requireUser,requireReady,normPhone,darajaP
    UNION ALL
    SELECT created_at::date,'Rent credit transfer out',amount::bigint,NULL::text,0::bigint FROM rent_credit_transfers WHERE from_lease_id=$1 AND status='posted'
    UNION ALL
+   SELECT created_at::date,CASE WHEN direction='rent_to_internet' THEN 'Rent credit transferred to internet' ELSE 'Internet credit transferred to rent' END,CASE WHEN direction='rent_to_internet' THEN amount::bigint ELSE -amount::bigint END,NULL::text,0::bigint FROM rent_service_reallocations WHERE lease_id=$1
+   UNION ALL
    SELECT COALESCE(p.transaction_time,p.created_at)::date,'Payment reversal · '||COALESCE(p.mpesa_receipt,p.external_reference),p.amount::bigint,COALESCE(p.mpesa_receipt,p.external_reference),0::bigint FROM rent_payments p WHERE p.lease_id=$1 AND p.status='reversed'
   ) ledger ORDER BY date,CASE WHEN amount>0 THEN 0 ELSE 1 END`,[l.id])).rows;
   let balance=0;const entries=rows.map(x=>{balance+=Number(x.amount);return {...x,running_balance:balance};});
