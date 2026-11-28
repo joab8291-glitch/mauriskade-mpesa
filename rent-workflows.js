@@ -1,6 +1,6 @@
 'use strict';
 const crypto = require('crypto');
-const { sendBeepAfricaSms, smsParts } = require('./beepafrica');
+const { sendOpenSms, smsParts } = require('./opensms');
 const BACKUP_TABLES=['meters','users','sessions','transactions','admin_actions','rent_settings','rent_backup_runs','rent_backup_tests','properties','property_units','admin_staff','admin_staff_sessions','rent_leases','rent_charges','rent_payments','rent_allocations','rent_receipts','rent_deposit_transactions','rent_approvals','rent_scheduled_changes','rent_settlements','rent_payment_reports','rent_bank_imports','rent_bank_statement_lines','rent_reminder_jobs','rent_followup_tasks','rent_payment_plans','rent_payment_plan_installments','rent_disputes','rent_communication_log','rent_formal_notices','rent_credit_refunds','rent_credit_transfers','rent_allocation_adjustments','tenancy_agreements'];
 function encryptBackup(data,secret){const plain=Buffer.from(JSON.stringify(data)),key=crypto.createHash('sha256').update(secret).digest(),iv=crypto.randomBytes(12),cipher=crypto.createCipheriv('aes-256-gcm',key,iv),encrypted=Buffer.concat([cipher.update(plain),cipher.final()]);return Buffer.concat([Buffer.from('MRBK1'),iv,cipher.getAuthTag(),encrypted]);}
 function decryptBackup(payload,secret){if(payload.length<33||payload.subarray(0,5).toString()!=='MRBK1')throw new Error('Backup file header is invalid.');const key=crypto.createHash('sha256').update(secret).digest(),iv=payload.subarray(5,17),tag=payload.subarray(17,33),cipher=crypto.createDecipheriv('aes-256-gcm',key,iv);cipher.setAuthTag(tag);return JSON.parse(Buffer.concat([cipher.update(payload.subarray(33)),cipher.final()]).toString('utf8'));}
@@ -382,20 +382,20 @@ function registerRentWorkflowRoutes({app,pool,env={}}){
  app.get(base+'/notifications/config',managerFinance,wrap(async(_req,res)=>{
   const channels=String(env.RENT_NOTIFICATION_CHANNELS||'sms').split(',').map(x=>x.trim().toLowerCase()).filter(x=>['sms','whatsapp','email'].includes(x));
   const templates=(await pool.query('SELECT template_key,channel,enabled,approved_by,approved_at,updated_at FROM rent_notification_templates ORDER BY template_key,channel')).rows;
-  const trialLimit=Math.max(0,Math.min(200,Number(env.BEEP_AFRICA_TRIAL_LIMIT||200)||200));
-  const used=Number((await pool.query("SELECT COALESCE(sum((provider_response->>'smsParts')::int),0)::int n FROM rent_communication_log WHERE provider_response->>'provider'='beepafrica' AND status IN ('sent','delivered')")).rows[0].n||0);
-  res.json({ok:true,providerConfigured:!!(env.BEEP_AFRICA_API_KEY||env.RENT_NOTIFICATION_WEBHOOK_URL),beepAfricaConfigured:!!(env.BEEP_AFRICA_API_KEY&&env.BEEP_AFRICA_SENDER_ID),beepSenderConfigured:!!env.BEEP_AFRICA_SENDER_ID,trialLimit,trialUsed:used,trialRemaining:Math.max(0,trialLimit-used),secretConfigured:!!env.RENT_NOTIFICATION_WEBHOOK_SECRET,channels,callbackConfigured:!!env.CALLBACK_BASE_URL,templates});
+  const trialLimit=Math.max(0,Math.min(200,Number(env.OPENSMS_SMS_PART_LIMIT||200)||200));
+  const used=Number((await pool.query("SELECT COALESCE(sum((provider_response->>'smsParts')::int),0)::int n FROM rent_communication_log WHERE provider_response->>'provider'='opensms' AND status IN ('sent','delivered')")).rows[0].n||0);
+  res.json({ok:true,providerConfigured:!!(env.OPENSMS_API_TOKEN||env.RENT_NOTIFICATION_WEBHOOK_URL),openSmsConfigured:!!(env.OPENSMS_API_TOKEN&&env.OPENSMS_SENDER_ID),openSmsSenderConfigured:!!env.OPENSMS_SENDER_ID,trialLimit,trialUsed:used,trialRemaining:Math.max(0,trialLimit-used),secretConfigured:!!env.RENT_NOTIFICATION_WEBHOOK_SECRET,channels,callbackConfigured:!!env.CALLBACK_BASE_URL,templates});
  }));
  app.post(base+'/notifications/test',owner,wrap(async(req,res)=>{
   const to=String(req.body&&req.body.to||''),message=String(req.body&&req.body.message||'Mauriskade SMS test. This is a test notification.');
-  if(!env.BEEP_AFRICA_API_KEY||!env.BEEP_AFRICA_SENDER_ID)return res.status(503).json({ok:false,message:'Configure BEEP_AFRICA_API_KEY and BEEP_AFRICA_SENDER_ID in Render first.'});
+  if(!env.OPENSMS_API_TOKEN||!env.OPENSMS_SENDER_ID)return res.status(503).json({ok:false,message:'Configure OPENSMS_API_TOKEN and OPENSMS_SENDER_ID in Render first.'});
   if(message.length<1||message.length>1000)return res.status(400).json({ok:false,message:'Test SMS must contain 1–1,000 characters.'});
-  const trialLimit=Math.max(0,Math.min(200,Number(env.BEEP_AFRICA_TRIAL_LIMIT||200)||200));
-  const used=Number((await pool.query("SELECT COALESCE(sum((provider_response->>'smsParts')::int),0)::int n FROM rent_communication_log WHERE provider_response->>'provider'='beepafrica' AND status IN ('sent','delivered')")).rows[0].n||0);
-  const parts=smsParts(message);if(used+parts>trialLimit)return res.status(429).json({ok:false,message:'The Beep Africa trial SMS allowance is exhausted.',trialLimit,trialUsed:used,trialRemaining:Math.max(0,trialLimit-used)});
-  const sent=await sendBeepAfricaSms({apiKey:env.BEEP_AFRICA_API_KEY,senderId:env.BEEP_AFRICA_SENDER_ID,to,message});
-  const comm=(await pool.query("INSERT INTO rent_communication_log(channel,recipient,message,status,provider_reference,provider_response,sent_at) VALUES('sms',$1,$2,'sent',$3,$4::jsonb,now()) RETURNING id",[sent.mobile,message,sent.providerReference,JSON.stringify({...sent.response,provider:'beepafrica',smsParts:sent.smsParts})])).rows[0];
-  await audit(pool,req,'BEEP_AFRICA_TEST_SMS_SENT',{communicationId:comm.id,providerReference:sent.providerReference,smsParts:sent.smsParts,to:sent.mobile});
+  const trialLimit=Math.max(0,Math.min(200,Number(env.OPENSMS_SMS_PART_LIMIT||200)||200));
+  const used=Number((await pool.query("SELECT COALESCE(sum((provider_response->>'smsParts')::int),0)::int n FROM rent_communication_log WHERE provider_response->>'provider'='opensms' AND status IN ('sent','delivered')")).rows[0].n||0);
+  const parts=smsParts(message);if(used+parts>trialLimit)return res.status(429).json({ok:false,message:'The configured OpenSMS SMS-part safety limit has been reached.',trialLimit,trialUsed:used,trialRemaining:Math.max(0,trialLimit-used)});
+  const sent=await sendOpenSms({apiKey:env.OPENSMS_API_TOKEN,senderId:env.OPENSMS_SENDER_ID,to,message});
+  const comm=(await pool.query("INSERT INTO rent_communication_log(channel,recipient,message,status,provider_reference,provider_response,sent_at) VALUES('sms',$1,$2,'sent',$3,$4::jsonb,now()) RETURNING id",[sent.mobile,message,sent.providerReference,JSON.stringify({...sent.response,provider:'opensms',smsParts:sent.smsParts})])).rows[0];
+  await audit(pool,req,'OPENSMS_TEST_SMS_SENT',{communicationId:comm.id,providerReference:sent.providerReference,smsParts:sent.smsParts,to:sent.mobile});
   res.json({ok:true,status:'sent',providerReference:sent.providerReference,smsParts:sent.smsParts,trialLimit,trialUsed:used+sent.smsParts,trialRemaining:Math.max(0,trialLimit-used-sent.smsParts)});
  }));
  app.get(base+'/notifications/templates',managerFinance,wrap(async(_req,res)=>res.json({ok:true,items:(await pool.query('SELECT * FROM rent_notification_templates ORDER BY template_key,channel')).rows})));
@@ -519,8 +519,8 @@ async function runRentAutomation(pool,env={}){
    EXISTS(SELECT 1 FROM rent_payment_plans WHERE lease_id=$1 AND status='active' AND next_due_date>=$2::date) planned`,[job.lease_id,day])).rows[0];
   if(hold.pending||hold.reported||hold.disputed||hold.planned){await pool.query("UPDATE rent_reminder_jobs SET status='held',amount_due=$2,last_error=$3,updated_at=now() WHERE id=$1",[job.id,amount,hold.pending?'Pending payment verification':hold.reported?'Tenant reported a missing payment':hold.disputed?'Balance disputed':'Active payment plan']);continue;}
   const recipient=job.channel==='email'?job.tenant_email:job.phone;if(!recipient){await pool.query("UPDATE rent_reminder_jobs SET status='blocked_config',amount_due=$2,last_error=$3,updated_at=now() WHERE id=$1",[job.id,amount,job.channel==='email'?'Tenant email address is missing':'Tenant phone number is missing']);continue;}
-  const useBeep=job.channel==='sms'&&!!env.BEEP_AFRICA_API_KEY&&!!env.BEEP_AFRICA_SENDER_ID;
-  const webhook=String(env.RENT_NOTIFICATION_WEBHOOK_URL||'');if(!useBeep&&!webhook){await pool.query("UPDATE rent_reminder_jobs SET status='blocked_config',amount_due=$2,last_error='Configure Beep Africa SMS or the notification webhook',updated_at=now() WHERE id=$1",[job.id,amount]);continue;}
+  const useBeep=job.channel==='sms'&&!!env.OPENSMS_API_TOKEN&&!!env.OPENSMS_SENDER_ID;
+  const webhook=String(env.RENT_NOTIFICATION_WEBHOOK_URL||'');if(!useBeep&&!webhook){await pool.query("UPDATE rent_reminder_jobs SET status='blocked_config',amount_due=$2,last_error='Configure OpenSMS SMS or the notification webhook',updated_at=now() WHERE id=$1",[job.id,amount]);continue;}
   const period=dateText(job.period_start),dueDate=dateText(job.due_date),typeText=({before_due:'Upcoming rent reminder',due_today:'Rent due today',overdue_3:'Rent overdue by 3 days',overdue_7:'Rent overdue by 7 days'})[job.reminder_type];
   const template=(await pool.query('SELECT subject,body FROM rent_notification_templates WHERE template_key=$1 AND channel=$2 AND enabled=true AND approved_at IS NOT NULL',[job.reminder_type,job.channel])).rows[0];
   if(!template){await pool.query("UPDATE rent_reminder_jobs SET status='blocked_config',amount_due=$2,last_error='No approved notification template for this reminder/channel',updated_at=now() WHERE id=$1",[job.id,amount]);continue;}
@@ -531,11 +531,11 @@ async function runRentAutomation(pool,env={}){
   const comm=(await pool.query("INSERT INTO rent_communication_log(lease_id,reminder_job_id,channel,recipient,message,status) VALUES($1,$2,$3,$4,$5,'queued') RETURNING id",[job.lease_id,job.id,job.channel,recipient,message])).rows[0];
   try{let data={},ref=null,status='sent';
    if(useBeep){
-    const trialLimit=Math.max(0,Math.min(200,Number(env.BEEP_AFRICA_TRIAL_LIMIT||200)||200)),parts=smsParts(message);
-    const used=Number((await pool.query("SELECT COALESCE(sum((provider_response->>'smsParts')::int),0)::int n FROM rent_communication_log WHERE provider_response->>'provider'='beepafrica' AND status IN ('sent','delivered')")).rows[0].n||0);
-    if(used+parts>trialLimit)throw new Error('Beep Africa 200-SMS trial allowance reached; top up before sending more SMS.');
-    const sent=await sendBeepAfricaSms({apiKey:env.BEEP_AFRICA_API_KEY,senderId:env.BEEP_AFRICA_SENDER_ID,to:recipient,message});
-    data={...sent.response,provider:'beepafrica',smsParts:sent.smsParts};ref=sent.providerReference;
+    const trialLimit=Math.max(0,Math.min(200,Number(env.OPENSMS_SMS_PART_LIMIT||200)||200)),parts=smsParts(message);
+    const used=Number((await pool.query("SELECT COALESCE(sum((provider_response->>'smsParts')::int),0)::int n FROM rent_communication_log WHERE provider_response->>'provider'='opensms' AND status IN ('sent','delivered')")).rows[0].n||0);
+    if(used+parts>trialLimit)throw new Error('OpenSMS 200-SMS trial allowance reached; top up before sending more SMS.');
+    const sent=await sendOpenSms({apiKey:env.OPENSMS_API_TOKEN,senderId:env.OPENSMS_SENDER_ID,to:recipient,message});
+    data={...sent.response,provider:'opensms',smsParts:sent.smsParts};ref=sent.providerReference;
    }else{
     const headers={'content-type':'application/json'};if(env.RENT_NOTIFICATION_WEBHOOK_SECRET)headers.authorization='Bearer '+env.RENT_NOTIFICATION_WEBHOOK_SECRET;const response=await fetch(webhook,{method:'POST',headers,signal:AbortSignal.timeout(10000),body:JSON.stringify({channel:job.channel,to:recipient,subject,message,metadata:{leaseId:job.lease_id,chargeId:job.charge_id,reminderJobId:job.id,communicationId:comm.id,deliveryCallback:env.CALLBACK_BASE_URL?env.CALLBACK_BASE_URL+'/api/rent/notifications/delivery':null}})});const raw=await response.text();try{data=JSON.parse(raw);}catch{data={body:raw.slice(0,500)};}if(!response.ok)throw new Error('Notification provider HTTP '+response.status);ref=String(data.messageId||data.id||'').slice(0,200)||null;status=data.status==='delivered'?'delivered':'sent';
    }
