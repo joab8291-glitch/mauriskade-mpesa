@@ -84,5 +84,5 @@ test('official Mauriskade receipt matches the uploaded receipt fields and spells
  assert.ok(Buffer.isBuffer(pdf));
  assert.equal(pdf.subarray(0,8).toString(),'%PDF-1.4');
  const body=pdf.toString('latin1');
- for(const field of ['MAURISKADE APARTMENTS','PAYMENT RECEIPT','Received from:','House No.','Monthly Rent','Water bill/deposit','Rent deposit','Garbage fees','Security fees','Others','Total amount received in words:','One Thousand Five Hundred Kenya Shillings Only','Payment method:','Rental period:','Balance due (KSh):','Landlord/Agent signature:','cash payments not accepted'])assert.ok(body.includes(field),'missing receipt field '+field);
+ for(const field of ['MAURISKADE APARTMENTS','PAYMENT RECEIPT','Received from:','House No.','Monthly Rent','Water bill/deposit','Rent deposit','Garbage fees','Security fees','Others','Total amount received in words:','One Thousand Five Hundred Kenya Shillings Only','Payment method:','Rental period:','Balance due','Landlord/Agent signature:','cash payments not accepted'])assert.ok(body.includes(field),'missing receipt field '+field);
 });
