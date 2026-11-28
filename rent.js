@@ -68,7 +68,7 @@ async function createReceipt(pool,id){
  if(!p||!p.lease_id||!['confirmed','allocated'].includes(p.status)||p.method==='credit_adjustment'||p.status==='reversed')return;
  const existing=(await pool.query('SELECT id FROM rent_receipts WHERE payment_id=$1',[id])).rows[0];if(existing)return;
  const seq=(await pool.query("SELECT nextval('public.rent_receipt_number_seq')::bigint n")).rows[0].n;
- const year=(await pool.query("SELECT to_char(COALESCE($1::timestamptz,now()) AT TIME ZONE 'Africa/Nairobi','YYYY') year",[p.transaction_time||p.created_at||null])).rows[0].year;
+ const year=new Intl.DateTimeFormat('en-CA',{timeZone:'Africa/Nairobi',year:'numeric'}).format(new Date(p.transaction_time||p.created_at||Date.now()));
  const n='MKA-'+year+'-'+String(seq).padStart(6,'0');
  await pool.query('INSERT INTO rent_receipts(payment_id,receipt_number,paper_receipt_number) VALUES($1,$2,$3) ON CONFLICT(payment_id) DO NOTHING',[id,n,p.paper_receipt_number||null]);
 }
