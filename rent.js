@@ -64,9 +64,13 @@ async function generateCharges(pool,id){
  if(typeof pool.connect==='function'){const ps=(await pool.query("SELECT id FROM rent_payments WHERE lease_id=$1 AND status IN ('confirmed','unallocated','allocated') ORDER BY created_at",[id])).rows;for(const p of ps)await allocateRentPayment(pool,p.id);}return count;
 }
 async function createReceipt(pool,id){
- const p=(await pool.query('SELECT p.*,l.tenant_name,l.unit_label FROM rent_payments p LEFT JOIN rent_leases l ON l.id=p.lease_id WHERE p.id=$1',[id])).rows[0];if(!p||p.status==='pending'||p.status==='failed'||p.status==='review'||p.method==='credit_adjustment'||p.status==='reversed')return;
- const n='MR-'+new Date().toISOString().slice(0,10).replace(/-/g,'')+'-'+crypto.randomBytes(3).toString('hex').toUpperCase();
- await pool.query('INSERT INTO rent_receipts(payment_id,receipt_number) VALUES($1,$2) ON CONFLICT(payment_id) DO NOTHING',[id,n]);
+ const p=(await pool.query('SELECT p.*,l.tenant_name,l.unit_label FROM rent_payments p LEFT JOIN rent_leases l ON l.id=p.lease_id WHERE p.id=$1',[id])).rows[0];
+ if(!p||!p.lease_id||!['confirmed','allocated'].includes(p.status)||p.method==='credit_adjustment'||p.status==='reversed')return;
+ const existing=(await pool.query('SELECT id FROM rent_receipts WHERE payment_id=$1',[id])).rows[0];if(existing)return;
+ const seq=(await pool.query("SELECT nextval('public.rent_receipt_number_seq')::bigint n")).rows[0].n;
+ const year=new Date(p.transaction_time||p.created_at||Date.now()).toLocaleDateString('en-CA',{timeZone:'Africa/Nairobi'}).slice(0,4);
+ const n='MKA-'+year+'-'+String(seq).padStart(6,'0');
+ await pool.query('INSERT INTO rent_receipts(payment_id,receipt_number,paper_receipt_number) VALUES($1,$2,$3) ON CONFLICT(payment_id) DO NOTHING',[id,n,p.paper_receipt_number||null]);
 }
 
 function makeReceiptPdf(lines) {
@@ -138,6 +142,84 @@ async function processRentStkCallback(pool,checkoutId,cb){
  await pool.query("UPDATE rent_payments SET status='confirmed',mpesa_receipt=$2,payer_phone=COALESCE($3,payer_phone),raw_payload=$4,updated_at=now() WHERE id=$1 AND status='pending'",[p.id,receipt,items.PhoneNumber?String(items.PhoneNumber):null,JSON.stringify(cb)]);
  await allocateRentPayment(pool,p.id);await createReceipt(pool,p.id);return true;
 }
+
+function amountInWords(value) {
+ const n=Math.floor(Number(value)||0);
+ if(n<0||n>999999999)return 'Amount not available';
+ const ones=['Zero','One','Two','Three','Four','Five','Six','Seven','Eight','Nine','Ten','Eleven','Twelve','Thirteen','Fourteen','Fifteen','Sixteen','Seventeen','Eighteen','Nineteen'];
+ const tens=['','','Twenty','Thirty','Forty','Fifty','Sixty','Seventy','Eighty','Ninety'];
+ const under1000=x=>{let out=[];if(x>=100){out.push(ones[Math.floor(x/100)]+' Hundred');x%=100;}if(x>=20){out.push(tens[Math.floor(x/10)]);if(x%10)out.push(ones[x%10]);}else if(x>0||!out.length)out.push(ones[x]);return out.join(' ');};
+ if(n===0)return 'Zero Kenya Shillings Only';
+ let rest=n,parts=[];for(const [unit,size] of [['Million',1000000],['Thousand',1000],['',1]]){const q=Math.floor(rest/size);if(q){parts.push(under1000(q)+(unit?' '+unit:''));rest%=size;}}
+ return parts.join(' ')+' Kenya Shillings Only';
+}
+function makeOfficialRentReceiptPdf(d) {
+ const W=595,H=842,ops=[],nl=String.fromCharCode(10);
+ const clean=v=>String(v??'').normalize('NFKD').replace(/[^\x20-\x7E]/g,' ').replace(/\\/g,'\\\\').replace(/\(/g,'\\(').replace(/\)/g,'\\)');
+ const txt=(v,x,y,size=9,bold=false)=>ops.push('BT /'+(bold?'F2':'F1')+' '+size+' Tf 0.08 0.16 0.20 rg 1 0 0 1 '+x+' '+(H-y-size)+' Tm ('+clean(v)+') Tj ET');
+ const ln=(x1,y1,x2,y2)=>ops.push('0.55 w 0.42 0.50 0.53 RG '+x1+' '+(H-y1)+' m '+x2+' '+(H-y2)+' l S');
+ const rect=(x,y,w,h,fill)=>{ops.push(fill+' rg '+x+' '+(H-y-h)+' '+w+' '+h+' re f');};
+ const money=n=>'KSh '+Number(n||0).toLocaleString('en-KE');
+ const date=d.paidAt?new Date(d.paidAt):new Date();
+ const dateText=Number.isNaN(date.getTime())?String(d.paidAt||''):date.toLocaleDateString('en-GB',{timeZone:'Africa/Nairobi'});
+ rect(30,28,535,786,'1 1 1');rect(30,28,535,94,'0.96 0.97 0.96');
+ txt('P.O. Box 1556 - 00200 Nairobi, Kenya',338,39,8);
+ txt('Tel. 0722840713 | 0707373889',338,54,8);
+ txt('MAURISKADE APARTMENTS',48,43,13,true);
+ txt('PAYMENT RECEIPT',48,75,19,true);
+ txt('Receipt no.',430,83,8,true);txt(d.receiptNumber||'—',480,83,9,true);
+ ln(45,132,550,132);
+ txt('Received from:',48,151,9,true);txt(d.tenantName||'—',135,151,10);
+ txt('House No.',390,151,9,true);txt(d.unitLabel||'—',450,151,10);
+ ln(135,166,370,166);ln(450,166,545,166);
+ txt('Being payment of (tick as appropriate)',48,190,9,true);
+ txt('PAYMENT CATEGORY',50,219,8,true);txt('AMOUNT (KSh)',420,219,8,true);
+ ln(48,236,548,236);
+ const cats=[
+  ['Monthly Rent',d.monthlyRent],
+  ['Water bill/deposit',d.waterBill],
+  ['Rent deposit',d.rentDeposit],
+  ['Garbage fees',d.garbageFees],
+  ['Security fees',d.securityFees],
+  ['Others'+(d.otherDescription?' — '+d.otherDescription:''),d.others]
+ ];
+ let y=258;
+ for(const [label,value] of cats){txt(label,58,y,9,Number(value||0)>0);txt(Number(value||0)>0?money(value):'—',420,y,9,Number(value||0)>0);ln(48,y+18,548,y+18);y+=34;}
+ txt('Total amount received in words:',48,470,9,true);
+ txt(amountInWords(d.amount),48,489,9);
+ ln(48,506,548,506);
+ txt('Total amount in figures',48,523,9,true);txt(money(d.amount),420,523,13,true);
+ rect(48,551,500,1,'0.70 0.75 0.76');
+ txt('Payment method:',48,570,9,true);
+ const method=String(d.paymentMethod||'').toLowerCase();
+ txt((method.includes('mpesa')||method.includes('airtel')?'[X]':'[ ]')+' M-Pesa/Airtel money',145,570,8);
+ txt((method.includes('bank')?'[X]':'[ ]')+' Bank deposit',315,570,8);
+ txt((method.includes('other')?'[X]':'[ ]')+' Others (specify)',425,570,8);
+ txt('Specify:',425,586,7);txt(d.otherPaymentMethod||'',465,586,8);
+ txt('Code:',48,609,8,true);txt(d.paymentCode||'—',82,609,9);
+ txt('Ref:',315,609,8,true);txt(d.paymentReference||'—',345,609,9);
+ ln(82,625,285,625);ln(345,625,545,625);
+ txt('Rental period:',48,648,9,true);txt(d.rentalPeriod||'—',130,648,9);
+ txt('Date paid:',365,648,9,true);txt(dateText,425,648,9);
+ ln(130,665,345,665);ln(425,665,545,665);
+ txt('Balance due (KSh):',48,689,9,true);txt(money(d.balanceDue),145,689,10,true);
+ txt('Landlord/Agent signature:',325,689,9,true);ln(450,710,548,710);
+ txt(d.issuedBy?'Issued by: '+d.issuedBy:'',48,738,8);
+ txt('Note: cash payments not accepted',48,765,8,true);
+ txt('With thanks',470,765,8,true);
+ const stream=ops.join(nl);
+ const objects=[
+  '<< /Type /Catalog /Pages 2 0 R >>',
+  '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+  '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 5 0 R /F2 6 0 R >> >> /Contents 4 0 R >>',
+  '<< /Length '+Buffer.byteLength(stream)+' >>'+nl+'stream'+nl+stream+nl+'endstream',
+  '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+  '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>'
+ ];
+ let pdf='%PDF-1.4'+nl,offsets=[0];for(let i=0;i<objects.length;i++){offsets.push(Buffer.byteLength(pdf));pdf+=(i+1)+' 0 obj'+nl+objects[i]+nl+'endobj'+nl;}
+ const xref=Buffer.byteLength(pdf);pdf+='xref'+nl+'0 7'+nl+'0000000000 65535 f '+nl;for(let i=1;i<offsets.length;i++)pdf+=String(offsets[i]).padStart(10,'0')+' 00000 n '+nl;pdf+='trailer'+nl+'<< /Size 7 /Root 1 0 R >>'+nl+'startxref'+nl+xref+nl+'%%EOF';return Buffer.from(pdf,'binary');
+}
+
 function registerRentRoutes({app,pool,requireUser,requireReady,normPhone,darajaPost,payLimit,mpesaShortcode,callbackBaseUrl,callbackSecret}){
  const customer=[requireUser,requireReady],admin='/api/admin/rent';
  app.get('/api/me/rent',...customer,wrap(async(req,res)=>{
@@ -190,21 +272,9 @@ function registerRentRoutes({app,pool,requireUser,requireReady,normPhone,darajaP
   const lease=await customerLease(pool,req.user);const p=lease?(await pool.query('SELECT p.*,r.receipt_number,l.tenant_name,l.unit_label,l.rent_account_ref FROM rent_payments p JOIN rent_receipts r ON r.payment_id=p.id JOIN rent_leases l ON l.id=p.lease_id WHERE r.id=$1 AND l.id=$2',[req.params.id,lease.id])).rows[0]:null;if(!p)return res.status(404).send('Receipt not found');
   const allocations=(await pool.query('SELECT c.period_start,c.period_end,a.amount FROM rent_allocations a JOIN rent_charges c ON c.id=a.charge_id WHERE a.payment_id=$1 AND a.reversed_at IS NULL ORDER BY c.period_start',[p.id])).rows;
   const allocated=allocations.reduce((n,a)=>n+Number(a.amount),0);
-  const lines=[
-   'Receipt: '+p.receipt_number,
-   'Tenant: '+p.tenant_name,
-   'Unit: '+p.unit_label,
-   'Rent account: '+p.rent_account_ref,
-   'Amount received: KSh '+Number(p.amount).toLocaleString('en-KE'),
-   'Payment method: '+p.method,
-   'M-Pesa / bank reference: '+(p.mpesa_receipt||p.external_reference||'Not applicable'),
-   'Paper receipt number: '+(p.paper_receipt_number||'Not recorded'),
-   'Date: '+new Date(p.transaction_time||p.created_at).toLocaleString('en-KE',{timeZone:'Africa/Nairobi'}),
-   ...allocations.map(a=>'Allocated to '+dateOnly(a.period_start)+' – '+dateOnly(a.period_end)+': KSh '+Number(a.amount).toLocaleString('en-KE')),
-   'Unallocated rent credit: KSh '+Math.max(0,Number(p.amount)-allocated).toLocaleString('en-KE'),
-   'Status: '+(p.status==='reversed'||p.receipt_status==='reversed'?'REVERSED — DO NOT USE AS PAYMENT PROOF':'Confirmed')
-  ];
-  const pdf=makeReceiptPdf(lines);
+  const due=(await pool.query("SELECT GREATEST(0,COALESCE(sum(c.amount-COALESCE(a.paid,0)),0))::int balance FROM rent_charges c LEFT JOIN (SELECT charge_id,sum(amount) paid FROM rent_allocations WHERE reversed_at IS NULL GROUP BY charge_id) a ON a.charge_id=c.id WHERE c.lease_id=$1 AND c.voided_at IS NULL",[p.lease_id])).rows[0].balance;
+  const rentalPeriod=allocations.length?dateOnly(allocations[0].period_start)+' to '+dateOnly(allocations[allocations.length-1].period_end):'Rent account credit';
+  const pdf=makeOfficialRentReceiptPdf({receiptNumber:p.receipt_number,tenantName:p.tenant_name,unitLabel:p.unit_label,amount:p.amount,monthlyRent:allocated,waterBill:0,rentDeposit:0,garbageFees:0,securityFees:0,others:0,paymentMethod:p.method,paymentCode:p.mpesa_receipt||'',paymentReference:p.external_reference||p.rent_account_ref,rentalPeriod,paidAt:p.transaction_time||p.created_at,balanceDue:due,issuedBy:req.adminActor?.displayName||'Mauriskade Management'});
   res.setHeader('Content-Type','application/pdf');
   res.setHeader('Content-Disposition','attachment; filename="'+p.receipt_number+'.pdf"');
   res.send(pdf);
@@ -444,4 +514,4 @@ async function processRentC2B(pool,b){
  return {duplicate:!p,matched:!!l};
 }
 
-module.exports={registerRentRoutes,processRentStkCallback,processRentC2B,generateCharges,allocateRentPayment,createReceipt,makeReceiptPdf,validDate,validRentReference,addMonths,dueDate};
+module.exports={registerRentRoutes,processRentStkCallback,processRentC2B,generateCharges,allocateRentPayment,createReceipt,makeReceiptPdf,makeOfficialRentReceiptPdf,amountInWords,validDate,validRentReference,addMonths,dueDate};
