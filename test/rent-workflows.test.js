@@ -178,13 +178,15 @@ test('reminders are held without a configured provider and seven-day arrears cre
   const f = await fixture();
   try {
     const l = await f.lease({ meter: 'REMINDER-1', ref: 'RENT-REM1' });
+    const manager = (await f.query("INSERT INTO admin_staff(username,display_name,password_hash,role,active) VALUES('rent-manager','Rent Manager','hash','manager',true) RETURNING id", [])).rows[0];
     const due = new Date(new Date(today() + 'T00:00:00Z').getTime() - 7 * 86400000).toISOString().slice(0, 10);
     const start = new Date(new Date(due + 'T00:00:00Z').getTime() - 20 * 86400000).toISOString().slice(0, 10);
     const periodEnd = new Date(new Date(due + 'T00:00:00Z').getTime() - 10 * 86400000).toISOString().slice(0, 10);
     await f.query("INSERT INTO rent_charges(lease_id,period_start,period_end,due_date,amount,charge_type) VALUES($1,$2::date,$3::date,$4::date,3000,'rent')", [l.id, start, periodEnd, due]);
     await runRentAutomation(f.pool, {});
     assert.equal((await f.query("SELECT status FROM rent_reminder_jobs WHERE lease_id=$1 AND reminder_type='overdue_7'", [l.id])).rows[0].status, 'blocked_config');
-    assert.ok((await f.query("SELECT count(*)::int n FROM rent_followup_tasks WHERE lease_id=$1 AND task_type='overdue_followup'", [l.id])).rows[0].n > 0);
+    const task = (await f.query("SELECT assigned_to FROM rent_followup_tasks WHERE lease_id=$1 AND task_type='overdue_followup'", [l.id])).rows[0];
+    assert.equal(task.assigned_to, manager.id);
   } finally { await f.close(); }
 });
 
@@ -203,6 +205,21 @@ test('rent credit reallocated to internet does not suppress overdue rent reminde
     const job = (await f.query("SELECT status,amount_due FROM rent_reminder_jobs WHERE charge_id=$1 AND reminder_type='overdue_7'", [charge.id])).rows[0];
     assert.equal(job.status, 'blocked_config');
     assert.equal(Number(job.amount_due), 3000);
+  } finally { await f.close(); }
+});
+
+test('follow-up tasks can be assigned to an active staff member and audited', async () => {
+  const f = await fixture();
+  try {
+    const l = await f.lease({ meter: 'FOLLOWUP-ASSIGN-1', ref: 'RENT-FUP01' });
+    const staff = (await f.query("INSERT INTO admin_staff(username,display_name,password_hash,role,active) VALUES('finance-one','Finance One','hash','finance',true) RETURNING id", [])).rows[0];
+    const task = (await f.query("INSERT INTO rent_followup_tasks(lease_id,due_date,task_type,note) VALUES($1,current_date,'overdue_followup','Needs tenant follow-up') RETURNING id", [l.id])).rows[0];
+    const options = await f.call('GET', '/api/admin/rent/followups/assignees', {}, 'manager', 'manager-1');
+    assert.equal(options.statusCode, 200);
+    assert.equal(options.body.items.length, 1);
+    const assigned = await f.call('PATCH', '/api/admin/rent/followups/'+task.id, { assignedTo: staff.id, note: 'Assigned to finance for follow-up' }, 'manager', 'manager-1');
+    assert.equal(assigned.statusCode, 200);
+    assert.equal(assigned.body.task.assigned_to, staff.id);
   } finally { await f.close(); }
 });
 
