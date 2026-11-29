@@ -890,6 +890,24 @@ app.post('/api/mpesa/callback/:secret', async (req, res) => {
 
 /* ------------------------------- admin ------------------------------- */
 
+function staffRouteAllowed(role, method, path) {
+ const p=String(path||'').replace(/\/+$/,'')||'/';
+ if(['/staff/me','/staff/change-password','/staff/logout'].includes(p))return true;
+ if(!p.startsWith('/rent/'))return false;
+ if(role==='caretaker')return method==='GET'&&/^\/rent\/(leases|properties|units|occupancy)$/.test(p);
+ const ownerOnly=(method==='GET'&&/^\/rent\/(backups\/(export|status)|settings)$/.test(p))||(method==='POST'&&/^\/rent\/(backups\/verify|notifications\/test|notifications\/templates\/[^/]+\/[^/]+\/approve|c2b\/register)$/.test(p))||(method==='PATCH'&&/^\/rent\/(settings|terms)$/.test(p));
+ if(ownerOnly)return false;
+ if(role==='manager')return true;
+ if(role!=='finance')return false;
+ const getAllowed=[/^\/rent\/(meters|properties|units|occupancy|leases|payments\/(all|unallocated|reports)|receipts|receipts\/[^/]+\/pdf|reports|reports\/export|reports\/ageing(\.csv)?|reports\/extended|deposits\/[^/]+|deposits\/refunds\/pending|approvals|settlements|settlements\/[^/]+\/statement(\.pdf)?|payment-plans|disputes|followups(\/assignees)?|notices|bank-imports|bank-imports\/[^/]+\/lines|credit-refunds|service-ledger\/[^/]+|terms|notifications\/(config|templates))$/];
+ const postAllowed=[/^\/rent\/payments\/manual$/,/^\/rent\/payments\/[^/]+\/reconcile$/,/^\/rent\/deposits\/[^/]+\/receive$/,/^\/rent\/deposits\/refunds\/[^/]+\/mark-paid$/,/^\/rent\/approvals(\/[^/]+\/decide)?$/,/^\/rent\/bank-imports$/,/^\/rent\/bank-lines\/[^/]+\/(match|post)$/,/^\/rent\/payment-plans\/[^/]+\/installments\/[^/]+\/mark-paid$/,/^\/rent\/credit-refunds\/[^/]+\/mark-paid$/,/^\/rent\/settlements\/[^/]+$/,/^\/rent\/payment-plans\/[^/]+$/,/^\/rent\/disputes\/[^/]+$/,/^\/rent\/notices\/[^/]+(\/send)?$/,/^\/rent\/service-payments\/[^/]+$/];
+ const patchAllowed=[/^\/rent\/payments\/reports\/[^/]+$/,/^\/rent\/disputes\/[^/]+$/,/^\/rent\/followups\/[^/]+$/,/^\/rent\/notifications\/templates\/[^/]+\/[^/]+$/];
+ if(method==='GET')return getAllowed.some(re=>re.test(p));
+ if(method==='POST')return postAllowed.some(re=>re.test(p));
+ if(method==='PATCH')return patchAllowed.some(re=>re.test(p));
+ return false;
+}
+
 function adminAuth(req, res, next) {
   const got = Buffer.from(req.get('x-admin-key') || '');
   const want = Buffer.from(ADMIN_KEY || '');
@@ -909,15 +927,13 @@ function adminAuth(req, res, next) {
     .then(({ rows }) => {
       const staff = rows[0];
       if (!staff) return res.status(403).json({ ok: false, message: 'Your staff session has expired. Sign in again.' });
-      const path = req.path || '';
-      if (staff.must_change_password && !['/staff/change-password','/staff/me','/staff/logout'].includes(path)) return res.status(403).json({ ok: false, mustChangePassword: true, message: 'Change your temporary staff password before continuing.' });
-      const staffPath = path.startsWith('/staff/');
-      if (!(path.startsWith('/rent/') || path === '/rent' || staffPath)) return res.status(403).json({ ok: false, message: 'Staff accounts cannot access water administration.' });
-      if (staff.role === 'caretaker' && !staffPath && !(req.method === 'GET' && (/^\/rent\/(leases|properties|units|occupancy)(\/|$)/.test(path)))) return res.status(403).json({ ok: false, message: 'Caretaker access is limited to occupancy and tenancy details.' });
-      if (staff.role === 'finance' && !staffPath && req.method !== 'GET' && !(/^\/rent\/(payments\/manual|payments\/[^/]+\/reconcile|payments\/reports\/[^/]+|deposits\/[^/]+\/receive|deposits\/refunds\/[^/]+\/mark-paid|approvals(?:\/[^/]+\/decide)?|bank-imports|bank-lines\/[^/]+\/(?:match|post)|payment-plans\/[^/]+\/installments\/[^/]+\/mark-paid|credit-refunds\/[^/]+\/mark-paid|deposits\/refunds\/pending|settlements\/[^/]+|payment-plans\/[^/]+|disputes\/[^/]+|followups\/[^/]+|notices\/[^/]+\/send)$/.test(path))) return res.status(403).json({ ok: false, message: 'Finance staff can only perform authorized financial, reconciliation and approval actions.' });
-      req.adminActor = { id: staff.staff_id, username: staff.username, displayName: staff.display_name, role: staff.role, source: 'staff_session' };
-      pool.query('UPDATE admin_staff_sessions SET last_seen_at=now() WHERE token_hash=$1', [sha256(bearer)]).catch(() => {});
-      next();
+      const path=req.path||'';
+      const selfService=['/staff/change-password','/staff/me','/staff/logout'].includes(path);
+      if(staff.must_change_password&&!selfService)return res.status(403).json({ok:false,mustChangePassword:true,message:'Change your temporary staff password before continuing.'});
+      if(!staffRouteAllowed(staff.role,req.method,path))return res.status(403).json({ok:false,message:'Your staff role does not have permission to access this information or action.'});
+      const actor={id:staff.staff_id,username:staff.username,displayName:staff.display_name,role:staff.role,source:'staff_session',assignedPropertyIds:[]};
+      const assignments=staff.role==='caretaker'?pool.query('SELECT property_id FROM admin_staff_property_assignments WHERE staff_id=$1 ORDER BY property_id',[staff.staff_id]).then(({rows})=>{actor.assignedPropertyIds=rows.map(x=>x.property_id);}):Promise.resolve();
+      assignments.then(()=>{req.adminActor=actor;pool.query('UPDATE admin_staff_sessions SET last_seen_at=now() WHERE token_hash=$1',[sha256(bearer)]).catch(()=>{});next();}).catch(e=>{console.error('staff property assignments',e.message);if(!res.headersSent)res.status(503).json({ok:false,message:'Staff access information is temporarily unavailable.'});});
     }).catch(e => { console.error('admin staff auth', e.message); if (!res.headersSent) res.status(503).json({ ok: false, message: 'Staff authentication is temporarily unavailable.' }); });
 }
 app.post('/api/admin/staff/login', staffLoginLimit, wrap(async (req, res) => {
