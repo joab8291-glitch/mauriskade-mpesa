@@ -501,6 +501,23 @@ input,select,textarea{min-width:0}
 }
 @media(prefers-reduced-motion:reduce){.panel,.kpi,.stat,.home-metric{scroll-behavior:auto;transition:none}}
 </style>
+
+<style>
+/* Clear, explicit Admin / Staff sign-in choice */
+.auth-mode-switch{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:18px 0 16px}
+.auth-mode-button{display:flex;align-items:center;gap:11px;min-height:72px;padding:12px;text-align:left;border:1px solid #dce7ec;border-radius:14px;background:#f7fafb;color:#17394c;cursor:pointer;transition:border-color .16s,background .16s,box-shadow .16s}
+.auth-mode-button:hover{border-color:#75b9c4;background:#f0f8f9}
+.auth-mode-button.active{border:2px solid #087f9b;background:#eaf6f7;box-shadow:0 0 0 3px rgba(8,127,155,.09)}
+.auth-mode-button:focus-visible{outline:3px solid rgba(8,127,155,.35);outline-offset:3px}
+.auth-mode-icon{display:grid;place-items:center;flex:0 0 36px;width:36px;height:36px;border-radius:11px;background:#e1edf1;color:#176078;font-size:1rem;font-weight:850}
+.auth-mode-button.active .auth-mode-icon{background:#087f9b;color:#fff}
+.auth-mode-button strong,.auth-mode-button small{display:block}
+.auth-mode-button strong{font-size:.94rem;line-height:1.25}
+.auth-mode-button small{margin-top:3px;color:#607887;font-size:.72rem;line-height:1.25}
+.auth-methods{display:block}
+.auth-section[hidden]{display:none!important}
+@media(max-width:420px){.auth-mode-switch{gap:7px}.auth-mode-button{min-height:68px;padding:9px;gap:8px}.auth-mode-icon{flex-basis:31px;width:31px;height:31px}.auth-mode-button small{font-size:.66rem}}
+</style>
 </head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
@@ -532,6 +549,16 @@ input,select,textarea{min-width:0}
   <div class="auth-card">
     
     <h1>Sign in to your workspace</h1>
+    <div class="auth-mode-switch" role="group" aria-label="Choose sign-in type">
+      <button type="button" class="auth-mode-button active" data-auth-mode="owner" aria-pressed="true">
+        <span class="auth-mode-icon" aria-hidden="true">A</span>
+        <span><strong>Admin</strong><small>Property owner access</small></span>
+      </button>
+      <button type="button" class="auth-mode-button" data-auth-mode="staff" aria-pressed="false">
+        <span class="auth-mode-icon" aria-hidden="true">S</span>
+        <span><strong>Staff</strong><small>Team member access</small></span>
+      </button>
+    </div>
     
     <div class="auth-methods">
       <section class="auth-section" aria-labelledby="ownerSignInTitle">
@@ -1122,6 +1149,30 @@ $('#monthLabel').textContent='This month: '+new Date().toLocaleDateString('en-KE
  toggle.addEventListener('click',()=>setOpen(!side.classList.contains('mobile-nav-open')));
  nav.addEventListener('click',e=>{if(e.target.closest('button'))setOpen(false);});
  window.addEventListener('resize',()=>{if(window.innerWidth>980)setOpen(false);},{passive:true});
+})();
+</script>
+
+<script>
+(()=> {
+ const choices=[...document.querySelectorAll('[data-auth-mode]')];
+ const sections={owner:document.querySelector('.auth-section:not(.staff-section)'),staff:document.querySelector('.auth-section.staff-section')};
+ if(!choices.length||!sections.owner||!sections.staff)return;
+ const selectMode=mode=>{
+   choices.forEach(button=>{
+     const active=button.dataset.authMode===mode;
+     button.classList.toggle('active',active);
+     button.setAttribute('aria-pressed',String(active));
+   });
+   sections.owner.hidden=mode!=='owner';
+   sections.staff.hidden=mode!=='staff';
+ };
+ choices.forEach(button=>button.addEventListener('click',()=>{
+   const mode=button.dataset.authMode;
+   selectMode(mode);
+   const target=mode==='staff'?document.getElementById('staffUsername'):document.getElementById('adminKey');
+   target?.focus({preventScroll:true});
+ }));
+ selectMode('owner');
 })();
 </script>
 </body>
