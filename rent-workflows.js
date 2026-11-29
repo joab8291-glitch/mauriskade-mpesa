@@ -214,7 +214,7 @@ async function applyApprovedAction(client, approval, approver) {
 
 function registerRentWorkflowRoutes({app,pool,env={}}){
  const base='/api/admin/rent',staff='/api/admin/staff';
- const managerFinance=roles('owner','manager','finance'),manager=roles('owner','manager'),finance=roles('owner','finance','manager'),owner=roles('owner'),caretakerRead=roles('owner','manager','finance','caretaker');
+ const managerFinance=roles('owner','manager','finance'),manager=roles('owner','manager'),finance=roles('owner','finance'),owner=roles('owner'),caretakerRead=roles('owner','manager','finance','caretaker');
 
  // Staff identities are separate from the legacy owner key. Temporary passwords are returned once.
  app.get(staff+'/me',wrap(async(req,res)=>res.json({ok:true,staff:actor(req)})));
@@ -283,8 +283,8 @@ function registerRentWorkflowRoutes({app,pool,env={}}){
   if(['rent_adjustment','opening_balance'].includes(type)&&!['debit','credit'].includes(payload.kind))return res.status(400).json({ok:false,message:'Choose debit (additional rent due) or credit (tenant credit).'});
   const row=await createApproval(pool,req,type,leaseId,payload,reason);await audit(pool,req,'RENT_APPROVAL_REQUESTED',{approvalId:row.id,type,leaseId,payload,reason});res.status(201).json({ok:true,approval:row});
  }));
- app.get(base+'/approvals',managerFinance,wrap(async(req,res)=>res.json({ok:true,items:(await pool.query(`SELECT * FROM rent_approvals WHERE status='pending' OR created_at>now()-interval '90 days' ORDER BY CASE status WHEN 'pending' THEN 0 ELSE 1 END,created_at DESC LIMIT 500`)).rows})));
- app.post(base+'/approvals/:id/decide',managerFinance,wrap(async(req,res)=>{
+ app.get(base+'/approvals',managerFinance,wrap(async(req,res)=>{const a=actor(req),managerOnly=a.role==='manager';const sql=managerOnly?`SELECT * FROM rent_approvals WHERE requested_by=$1 AND (status='pending' OR created_at>now()-interval '90 days') ORDER BY CASE status WHEN 'pending' THEN 0 ELSE 1 END,created_at DESC LIMIT 500`:`SELECT * FROM rent_approvals WHERE status='pending' OR created_at>now()-interval '90 days' ORDER BY CASE status WHEN 'pending' THEN 0 ELSE 1 END,created_at DESC LIMIT 500`;const items=(await pool.query(sql,managerOnly?[a.id]:[])).rows;res.json({ok:true,items});}));
+ app.post(base+'/approvals/:id/decide',finance,wrap(async(req,res)=>{
   const decision=String(req.body&&req.body.decision||''),note=String(req.body&&req.body.note||'').trim(),a=actor(req);if(!['approved','rejected'].includes(decision)||!requireReason(note))return res.status(400).json({ok:false,message:'Choose approve/reject and provide a decision note.'});
   const client=await pool.connect();let row;
   try{await client.query('BEGIN');row=(await client.query('SELECT * FROM rent_approvals WHERE id=$1 FOR UPDATE',[req.params.id])).rows[0];if(!row){await client.query('ROLLBACK');return res.status(404).json({ok:false,message:'Approval request not found.'});}if(row.status!=='pending'){await client.query('ROLLBACK');return res.status(409).json({ok:false,message:'This request has already been decided.'});}if(row.requested_by===a.id){await client.query('ROLLBACK');return res.status(409).json({ok:false,message:'The person who requested this action cannot approve or reject it.'});}
