@@ -517,6 +517,42 @@ input,select,textarea{min-width:0}
 .auth-methods{display:block}
 .auth-section[hidden]{display:none!important}
 @media(max-width:420px){.auth-mode-switch{gap:7px}.auth-mode-button{min-height:68px;padding:9px;gap:8px}.auth-mode-icon{flex-basis:31px;width:31px;height:31px}.auth-mode-button small{font-size:.66rem}}
+
+/* Grouped admin navigation with consistent hierarchy and responsive layout */
+.side{display:flex;flex-direction:column;min-height:100vh;gap:0;padding:20px 14px 14px;overflow:hidden}
+.side .brand{flex:none;margin:0 4px 18px;padding:0 8px 16px;border-bottom:1px solid rgba(210,230,238,.13)}
+.side-nav-scroll{min-height:0;flex:1;overflow-y:auto;overscroll-behavior:contain;padding:0 2px 14px;scrollbar-width:thin;scrollbar-color:rgba(255,255,255,.2) transparent}
+.side-group{margin:0 0 16px}
+.side-group-heading{padding:0 11px 8px;color:#91aab5;font-size:.64rem;font-weight:850;letter-spacing:.14em}
+.side-nav-list,#tabs,#rentShortcuts{display:grid;gap:3px;padding:0;margin:0}
+.side-nav-list button,#tabs button,#rentShortcuts button{display:flex;align-items:center;gap:11px;width:100%;min-height:41px;padding:9px 11px;border:1px solid transparent;border-radius:10px;background:transparent;color:#c2d2d9;text-align:left;font-size:.82rem;font-weight:620;line-height:1.25;box-shadow:none;white-space:normal}
+.side-nav-list button span,#tabs button span,#rentShortcuts button span{min-width:0}
+.side-nav-list button .ico,#tabs button .ico,#rentShortcuts button .ico{width:17px;height:17px;flex:0 0 17px;color:#8faeb9}
+.side-nav-list button:hover,#tabs button:hover,#rentShortcuts button:hover{background:rgba(255,255,255,.075);color:#fff;filter:none;transform:none}
+.side-nav-list button[aria-selected=true],#tabs button[aria-selected=true],#rentShortcuts button[aria-current=page]{background:linear-gradient(100deg,rgba(19,158,208,.25),rgba(19,158,208,.10));border-color:rgba(92,205,216,.24);color:#fff}
+.side-nav-list button[aria-selected=true] .ico,#tabs button[aria-selected=true] .ico,#rentShortcuts button[aria-current=page] .ico{color:#75d8e7}
+.rent-shortcut-title{margin:13px 10px 6px;padding-top:10px;border-top:1px solid rgba(210,230,238,.10);color:#8fa8b3;font-size:.61rem;font-weight:850;letter-spacing:.12em}
+#rentShortcuts button{min-height:38px;padding:8px 11px;font-size:.79rem}
+.side-foot{flex:none;margin:10px 0 0;padding-top:12px;border-top:1px solid rgba(210,230,238,.13)}
+@media(max-width:900px){
+ .side{position:relative;min-height:0;height:auto;overflow:visible;display:block;padding:12px}
+ .side .brand{margin-bottom:12px;padding-bottom:10px}
+ .side-nav-scroll{display:flex;gap:14px;overflow-x:auto;overflow-y:hidden;padding-bottom:8px}
+ .side-group{flex:0 0 auto;min-width:210px;margin:0}
+ .side-nav-list,#tabs,#rentShortcuts{display:flex;gap:5px}
+ .side-nav-list button,#tabs button,#rentShortcuts button{width:auto;min-width:max-content;min-height:40px;white-space:nowrap}
+ .side-rent-group{min-width:0}
+ .side-rent-group #rentShortcuts,.side-rent-group .side-nav-list{flex-wrap:wrap}
+ .side-rent-group .side-nav-list button,#rentShortcuts button{min-width:0;white-space:normal}
+ .rent-shortcut-title{margin-top:8px;padding-top:7px}
+ .side-foot{margin:8px 0 0;padding-top:8px}
+}
+@media(max-width:560px){
+ .side-nav-scroll{gap:10px}
+ .side-group{min-width:190px}
+ .side-rent-group{min-width:260px}
+ .side-rent-group .side-nav-list button,#rentShortcuts button{font-size:.74rem;padding:8px;min-height:38px}
+}
 </style>
 </head>
 <body>
@@ -597,31 +633,49 @@ input,select,textarea{min-width:0}
 <div class="shell hidden" id="app">
   <aside class="side">
     <a class="brand" href="/admin"><svg class="ico" aria-hidden="true"><use href="#i-drop"/></svg><span>Mauriskade<small>Property management</small></span></a>
-    <nav id="tabs" role="tablist" aria-label="Admin sections">
-      <button role="tab" data-t="overview" aria-selected="true"><svg class="ico" aria-hidden="true"><use href="#a-grid"/></svg>Overview<span class="count hidden" id="reviewBadge" title="Transactions needing review">0</span></button>
-      <button role="tab" data-t="registry" aria-selected="false"><svg class="ico" aria-hidden="true"><use href="#a-gauge"/></svg>Meter registry</button>
-      <button role="tab" data-t="devices" aria-selected="false"><svg class="ico" aria-hidden="true"><use href="#a-chip"/></svg>Device info</button>
-      <button role="tab" data-t="pay" aria-selected="false"><svg class="ico" aria-hidden="true"><use href="#a-send"/></svg>M-Pesa payment</button>
-      <button role="tab" data-t="mpesa" aria-selected="false"><svg class="ico" aria-hidden="true"><use href="#a-receipt"/></svg>M-Pesa records</button>
-      <button role="tab" data-t="recharge" aria-selected="false"><svg class="ico" aria-hidden="true"><use href="#a-bolt"/></svg>STS recharge</button>
-      <button role="tab" data-t="records" aria-selected="false"><svg class="ico" aria-hidden="true"><use href="#a-list"/></svg>STS records</button>
-      <button role="tab" data-t="pricing" aria-selected="false"><svg class="ico" aria-hidden="true"><use href="#a-tag"/></svg>Pricing</button>
-      <button role="tab" data-t="rent" aria-selected="false"><svg class="ico" aria-hidden="true"><use href="#a-receipt"/></svg>Rent management</button>
-    </nav>
-    <div class="rent-shortcut-title">RENT MANAGEMENT SHORTCUTS</div>
-    <nav id="rentShortcuts" aria-label="Direct rent management shortcuts">
-      <button type="button" data-t="rent" data-rent-page="create"><svg class="ico" aria-hidden="true"><use href="#a-receipt"/></svg>Create tenancy</button>
-      <button type="button" data-t="rent" data-rent-page="tenancies"><svg class="ico" aria-hidden="true"><use href="#a-list"/></svg>Tenancies & schedules</button>
-      <button type="button" data-t="rent" data-rent-page="reconcile"><svg class="ico" aria-hidden="true"><use href="#a-send"/></svg>Paybill reconciliation</button>
-      <button type="button" data-t="rent" data-rent-page="agreements"><svg class="ico" aria-hidden="true"><use href="#a-receipt"/></svg>Tenancy agreements</button>
-      <button type="button" data-t="rent" data-rent-page="reports"><svg class="ico" aria-hidden="true"><use href="#a-chart"/></svg>Rent reports & receipts</button>
-      <button type="button" data-t="rent" data-rent-page="operations"><svg class="ico" aria-hidden="true"><use href="#a-building"/></svg>Property & finance operations</button>
-      <button type="button" data-t="rent" data-rent-page="operations" data-ops-section="property"><svg class="ico" aria-hidden="true"><use href="#a-building"/></svg>Property setup & tenancy policy</button>
-      <button type="button" data-t="rent" data-rent-page="operations" data-ops-section="finance"><svg class="ico" aria-hidden="true"><use href="#a-coins"/></svg>Finance, approvals & reconciliation</button>
-      <button type="button" data-t="rent" data-rent-page="operations" data-ops-section="daily"><svg class="ico" aria-hidden="true"><use href="#a-alert"/></svg>Daily operations & communication</button>
-      <button type="button" data-t="rent" data-rent-page="notifications"><svg class="ico" aria-hidden="true"><use href="#a-alert"/></svg>Notifications & SMS</button>
-      <button type="button" data-t="rent" data-rent-page="staff"><svg class="ico" aria-hidden="true"><use href="#a-grid"/></svg>Staff access</button>
-    </nav>
+    <div class="side-nav-scroll">
+      <section class="side-group"><div class="side-group-heading">WORKSPACE</div>
+        <nav id="tabs" role="tablist" aria-label="Main workspace">
+          <button role="tab" data-t="overview" aria-selected="true"><svg class="ico" aria-hidden="true"><use href="#a-grid"/></svg><span>Overview</span><span class="count hidden" id="reviewBadge" title="Transactions needing review">0</span></button>
+        </nav>
+      </section>
+      <section class="side-group"><div class="side-group-heading">WATER & PAYMENTS</div>
+        <nav class="side-nav-list" aria-label="Water and payment management">
+          <button role="tab" data-t="registry" aria-selected="false"><svg class="ico" aria-hidden="true"><use href="#a-gauge"/></svg><span>Meter registry</span></button>
+          <button role="tab" data-t="devices" aria-selected="false"><svg class="ico" aria-hidden="true"><use href="#a-chip"/></svg><span>Device information</span></button>
+          <button role="tab" data-t="pay" aria-selected="false"><svg class="ico" aria-hidden="true"><use href="#a-send"/></svg><span>M-Pesa payments</span></button>
+          <button role="tab" data-t="mpesa" aria-selected="false"><svg class="ico" aria-hidden="true"><use href="#a-receipt"/></svg><span>M-Pesa records</span></button>
+          <button role="tab" data-t="recharge" aria-selected="false"><svg class="ico" aria-hidden="true"><use href="#a-bolt"/></svg><span>STS recharge</span></button>
+          <button role="tab" data-t="records" aria-selected="false"><svg class="ico" aria-hidden="true"><use href="#a-list"/></svg><span>STS records</span></button>
+          <button role="tab" data-t="pricing" aria-selected="false"><svg class="ico" aria-hidden="true"><use href="#a-tag"/></svg><span>Water pricing</span></button>
+        </nav>
+      </section>
+      <section class="side-group side-rent-group"><div class="side-group-heading">PROPERTY & RENT</div>
+        <nav class="side-nav-list" aria-label="Property and rent management">
+          <button role="tab" data-t="rent" aria-selected="false"><svg class="ico" aria-hidden="true"><use href="#a-building"/></svg><span>Rent management</span></button>
+        </nav>
+        <div class="rent-shortcut-title">TENANCY</div>
+        <nav id="rentShortcuts" aria-label="Tenancy management shortcuts">
+          <button type="button" data-t="rent" data-rent-page="create"><svg class="ico" aria-hidden="true"><use href="#a-receipt"/></svg><span>Create tenancy</span></button>
+          <button type="button" data-t="rent" data-rent-page="tenancies"><svg class="ico" aria-hidden="true"><use href="#a-list"/></svg><span>Tenancies & schedules</span></button>
+          <button type="button" data-t="rent" data-rent-page="agreements"><svg class="ico" aria-hidden="true"><use href="#a-receipt"/></svg><span>Tenancy agreements</span></button>
+        </nav>
+        <div class="rent-shortcut-title">FINANCE & REPORTING</div>
+        <nav class="side-nav-list" aria-label="Rent finance and reporting shortcuts">
+          <button type="button" data-t="rent" data-rent-page="reconcile"><svg class="ico" aria-hidden="true"><use href="#a-send"/></svg><span>Paybill reconciliation</span></button>
+          <button type="button" data-t="rent" data-rent-page="reports"><svg class="ico" aria-hidden="true"><use href="#a-chart"/></svg><span>Rent reports & receipts</span></button>
+          <button type="button" data-t="rent" data-rent-page="operations" data-ops-section="finance"><svg class="ico" aria-hidden="true"><use href="#a-coins"/></svg><span>Finance & approvals</span></button>
+        </nav>
+        <div class="rent-shortcut-title">PROPERTY OPERATIONS</div>
+        <nav class="side-nav-list" aria-label="Property operations shortcuts">
+          <button type="button" data-t="rent" data-rent-page="operations"><svg class="ico" aria-hidden="true"><use href="#a-building"/></svg><span>Property operations</span></button>
+          <button type="button" data-t="rent" data-rent-page="operations" data-ops-section="property"><svg class="ico" aria-hidden="true"><use href="#a-building"/></svg><span>Property setup & policy</span></button>
+          <button type="button" data-t="rent" data-rent-page="operations" data-ops-section="daily"><svg class="ico" aria-hidden="true"><use href="#a-alert"/></svg><span>Daily operations & communication</span></button>
+          <button type="button" data-t="rent" data-rent-page="notifications"><svg class="ico" aria-hidden="true"><use href="#a-alert"/></svg><span>Notifications & SMS</span></button>
+          <button type="button" data-t="rent" data-rent-page="staff"><svg class="ico" aria-hidden="true"><use href="#a-grid"/></svg><span>Staff access</span></button>
+        </nav>
+      </section>
+    </div>
     <div class="side-foot"><button class="secondary" id="logout">Disconnect</button></div>
   </aside>
 
