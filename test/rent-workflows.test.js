@@ -5,6 +5,7 @@ const path = require('node:path');
 const { PGlite } = require('@electric-sql/pglite');
 const { registerRentWorkflowRoutes, runRentAutomation, parseCsv, csvDate } = require('../rent-workflows');
 const { createReceipt, generateCharges } = require('../rent');
+const { staffRouteAllowed } = require('../staff-permissions');
 
 const schema = fs.readFileSync(path.join(__dirname, '..', 'schema.sql'), 'utf8');
 const today = () => new Date(Date.now() + 3 * 3600000).toISOString().slice(0, 10);
