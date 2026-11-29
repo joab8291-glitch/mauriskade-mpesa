@@ -375,20 +375,9 @@ CREATE TABLE IF NOT EXISTS public.rent_waivers (
 ALTER TABLE public.rent_waivers ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON TABLE public.rent_waivers FROM anon, authenticated;
 
-DO $$
-BEGIN
- IF NOT EXISTS (
-  SELECT 1 FROM pg_constraint
-  WHERE conrelid='public.rent_approvals'::regclass
-    AND conname='rent_approvals_action_type_check'
-    AND pg_get_constraintdef(oid) LIKE '%rent_waiver%'
- ) THEN
-  ALTER TABLE public.rent_approvals DROP CONSTRAINT IF EXISTS rent_approvals_action_type_check;
-  ALTER TABLE public.rent_approvals ADD CONSTRAINT rent_approvals_action_type_check
-   CHECK(action_type IN ('deposit_refund','deposit_deduction','deposit_transfer','payment_reversal','rent_adjustment','opening_balance','final_settlement','rent_writeoff','formal_notice','payment_plan','rent_credit_refund','rent_credit_transfer','rent_to_internet','internet_to_rent','rent_waiver'));
- END IF;
-END $$;
-
+ALTER TABLE public.rent_approvals DROP CONSTRAINT IF EXISTS rent_approvals_action_type_check;
+ALTER TABLE public.rent_approvals ADD CONSTRAINT rent_approvals_action_type_check
+ CHECK(action_type IN ('deposit_refund','deposit_deduction','deposit_transfer','payment_reversal','rent_adjustment','opening_balance','final_settlement','rent_writeoff','formal_notice','payment_plan','rent_credit_refund','rent_credit_transfer','rent_to_internet','internet_to_rent','rent_waiver'));
 CREATE TABLE IF NOT EXISTS public.rent_deposit_transactions (
  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
  lease_id uuid NOT NULL REFERENCES public.rent_leases(id),
