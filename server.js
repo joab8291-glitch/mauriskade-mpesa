@@ -27,6 +27,7 @@ const express = require('express');
 const { Pool } = require('pg');
 const { registerRentRoutes, processRentStkCallback, processRentC2B, makeReceiptPdf } = require('./rent');
 const { registerRentWorkflowRoutes, runRentAutomation } = require('./rent-workflows');
+const { staffRouteAllowed } = require('./staff-permissions');
 
 const scrypt = promisify(crypto.scrypt);
 
@@ -889,24 +890,6 @@ app.post('/api/mpesa/callback/:secret', async (req, res) => {
 });
 
 /* ------------------------------- admin ------------------------------- */
-
-function staffRouteAllowed(role, method, path) {
- const p=String(path||'').replace(/\/+$/,'')||'/';
- if(['/staff/me','/staff/change-password','/staff/logout'].includes(p))return true;
- if(!p.startsWith('/rent/'))return false;
- if(role==='caretaker')return method==='GET'&&/^\/rent\/(leases|properties|units|occupancy)$/.test(p);
- const ownerOnly=(method==='GET'&&/^\/rent\/(backups\/(export|status)|settings)$/.test(p))||(method==='POST'&&/^\/rent\/(backups\/verify|notifications\/test|notifications\/templates\/[^/]+\/[^/]+\/approve|c2b\/register)$/.test(p))||(method==='PATCH'&&/^\/rent\/(settings|terms)$/.test(p));
- if(ownerOnly)return false;
- if(role==='manager')return true;
- if(role!=='finance')return false;
- const getAllowed=[/^\/rent\/(meters|properties|units|occupancy|leases|payments\/(all|unallocated|reports)|receipts|receipts\/[^/]+\/pdf|reports|reports\/export|reports\/ageing(\.csv)?|reports\/extended|deposits\/[^/]+|deposits\/refunds\/pending|approvals|settlements|settlements\/[^/]+\/statement(\.pdf)?|payment-plans|disputes|followups(\/assignees)?|bank-imports|bank-imports\/[^/]+\/lines|credit-refunds|service-ledger\/[^/]+|terms)$/];
- const postAllowed=[/^\/rent\/payments\/manual$/,/^\/rent\/payments\/[^/]+\/reconcile$/,/^\/rent\/deposits\/[^/]+\/receive$/,/^\/rent\/deposits\/refunds\/[^/]+\/mark-paid$/,/^\/rent\/approvals(\/[^/]+\/decide)?$/,/^\/rent\/bank-imports$/,/^\/rent\/bank-lines\/[^/]+\/(match|post)$/,/^\/rent\/payment-plans\/[^/]+\/installments\/[^/]+\/mark-paid$/,/^\/rent\/credit-refunds\/[^/]+\/mark-paid$/,/^\/rent\/settlements\/[^/]+$/,/^\/rent\/payment-plans\/[^/]+$/,/^\/rent\/disputes\/[^/]+$/,/^\/rent\/service-payments\/[^/]+$/];
- const patchAllowed=[/^\/rent\/payments\/reports\/[^/]+$/,/^\/rent\/disputes\/[^/]+$/,/^\/rent\/followups\/[^/]+$/];
- if(method==='GET')return getAllowed.some(re=>re.test(p));
- if(method==='POST')return postAllowed.some(re=>re.test(p));
- if(method==='PATCH')return patchAllowed.some(re=>re.test(p));
- return false;
-}
 
 function adminAuth(req, res, next) {
   const got = Buffer.from(req.get('x-admin-key') || '');
