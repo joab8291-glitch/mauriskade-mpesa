@@ -462,7 +462,7 @@ test('rent-only tenancy transfer creates a valid customer login without a Hydro 
     assert.equal(r.body.temporaryCredentials.username,'RENT-NEWX');
     assert.ok(r.body.temporaryCredentials.password.length>=20);
     const login=(await f.query("SELECT password_hash,must_change,disabled,rent_lease_id FROM users WHERE username='RENT-NEWX'",[])).rows[0];
-    assert.match(login.password_hash,/^scrypt\\$[^$]+\\$[^$]+$/);
+    assert.match(login.password_hash,/^scrypt\$[^$]+\$[^$]+$/);
     assert.equal(login.must_change,true);
     assert.equal(login.disabled,false);
     assert.equal(login.rent_lease_id,r.body.newLease.id);
