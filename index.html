@@ -538,7 +538,7 @@ button,.btn{border-radius:10px}
 </div></nav>
 <main data-state="login">
   <section class="portal-overview" id="portal-overview" hidden>
-    <div class="portal-welcome"><div><span class="portal-eyebrow">YOUR MAURISKADE ACCOUNT</span><h1>Welcome back, <span id="portalTenantName">Tenant</span></h1><p>Manage your water, rent, payments and tenancy documents from one place.</p></div><span class="portal-welcome-mark"><svg class="ico"><use href="#i-drop"/></svg></span></div>
+    <div class="portal-welcome"><div><span class="portal-eyebrow">YOUR MAURISKADE ACCOUNT</span><h1>Welcome back, <span id="portalTenantName">Tenant</span></h1></div><span class="portal-welcome-mark"><svg class="ico"><use href="#i-drop"/></svg></span></div>
     <div class="portal-overview-grid">
       <article class="portal-stat"><span class="portal-stat-icon aqua"><svg class="ico"><use href="#i-drop"/></svg></span><span>Water issued this month</span><strong id="portalWaterUsage">—</strong><small id="portalWaterMeter">Your water meter</small><button type="button" data-go-tab="water">Top up water →</button></article>
       <article class="portal-stat" id="portalRentStat" hidden><span class="portal-stat-icon violet"><svg class="ico"><use href="#p-building"/></svg></span><span>Rent outstanding</span><strong id="portalRentBalance">—</strong><small id="portalRentFrequency">Your rent account</small><button type="button" data-go-tab="rent">View rent account →</button></article>
@@ -596,7 +596,7 @@ button,.btn{border-radius:10px}
           <div class="field">
             <label for="pwNew">New password</label>
             <div class="password-wrap"><input id="pwNew" type="password" autocomplete="new-password"><button class="password-toggle" type="button" data-password-target="pwNew" aria-label="Show new password" aria-pressed="false">Show</button></div>
-            <p class="hint">At least 8 characters.</p>
+            
           </div>
           <button class="btn" id="pwBtn" type="submit">Save password</button>
           <p class="msg" id="pwMsg" role="alert"></p>
@@ -634,7 +634,7 @@ button,.btn{border-radius:10px}
               <span class="addon" aria-hidden="true">+254</span>
               <input id="phone" type="tel" inputmode="tel" autocomplete="tel-national" placeholder="712 345 678">
             </div>
-            <p class="hint">You will get a payment prompt on this phone.</p>
+            
           </div>
           <button class="btn green" id="payBtn" type="submit">Pay with M-Pesa</button>
           <p class="msg" id="payMsg" role="alert"></p>
@@ -661,7 +661,7 @@ button,.btn{border-radius:10px}
         <div class="table-wrap"><table><thead><tr><th>Period</th><th>Due date</th><th>Rent</th><th>Paid</th><th>Balance</th></tr></thead><tbody id="rentChargeRows"><tr><td colspan="5">Loading…</td></tr></tbody></table></div>
         <h3 style="margin-top:22px">Rent payment history and receipts</h3>
         <div class="table-wrap"><table><thead><tr><th>Date</th><th>Amount</th><th>Status</th><th>M-Pesa receipt</th><th>Receipt</th></tr></thead><tbody id="rentPaymentRows"><tr><td colspan="5">Loading…</td></tr></tbody></table></div>
-        <h3 style="margin-top:22px">Rent account statement</h3><p class="hint">Charges, confirmed payments and the running balance for this tenancy.</p><div class="table-wrap"><table><thead><tr><th>Date</th><th>Description</th><th>Amount (KSh)</th><th>Allocated</th><th>Running balance</th></tr></thead><tbody id="rentStatementRows"><tr><td colspan="5">Loading…</td></tr></tbody></table></div>
+        <h3 style="margin-top:22px">Rent account statement</h3><div class="table-wrap"><table><thead><tr><th>Date</th><th>Description</th><th>Amount (KSh)</th><th>Allocated</th><th>Running balance</th></tr></thead><tbody id="rentStatementRows"><tr><td colspan="5">Loading…</td></tr></tbody></table></div>
         <h3 style="margin-top:22px">Internet service account</h3><p class="hint">Internet service charges and payments are recorded separately from rent and water. Any transfer between your rent and internet credits requires property-office approval.</p><div class="stats" style="margin-bottom:12px"><div><span>Internet amount due</span><strong id="tenantInternetDue">KSh 0</strong></div><div><span>Internet credit</span><strong id="tenantInternetCredit">KSh 0</strong></div></div><div class="table-wrap"><table><thead><tr><th>Date</th><th>Description</th><th>Amount (KSh)</th><th>Running balance</th></tr></thead><tbody id="tenantInternetStatement"><tr><td colspan="4">Loading…</td></tr></tbody></table></div>
         <h3 style="margin-top:22px">Report a missing rent payment</h3><p class="hint">Submit the M-Pesa transaction code if a confirmed payment is missing. This creates a review case; it does not post the payment automatically.</p><form id="rentMissingForm" class="form"><div class="field"><label for="rentMissingCode">M-Pesa transaction code</label><input id="rentMissingCode" maxlength="24" required placeholder="e.g. QABC123XYZ"></div><div class="field"><label for="rentMissingAmount">Amount (KSh, optional)</label><input id="rentMissingAmount" type="number" min="1" step="1"></div><div class="field"><label for="rentMissingDescription">Additional details (optional)</label><input id="rentMissingDescription" maxlength="500"></div><button type="submit" class="btn secondary">Submit payment report</button><p class="msg" id="rentMissingMsg" role="status"></p></form>
         </div>
@@ -729,11 +729,11 @@ button,.btn{border-radius:10px}
     </div>
   </section>
   <section class="card portal-extra wide" id="portal-payments" hidden><div class="card-head"><h2>Payments &amp; receipts</h2></div><div class="card-body">
-    <p class="hint">Water top-ups and rent payments are listed separately. Download a receipt wherever available.</p>
+    
     <h3>Water top-ups</h3><div class="table-wrap"><table><thead><tr><th>Date</th><th>Amount</th><th>Volume</th><th>M-Pesa receipt</th><th>Token</th><th>Receipt</th></tr></thead><tbody id="portalWaterHistory"><tr><td colspan="6">Loading…</td></tr></tbody></table></div>
     <section id="portalRentHistoryWrap" hidden><h3 style="margin-top:24px">Rent payments</h3><div class="table-wrap"><table><thead><tr><th>Date</th><th>Amount</th><th>Status</th><th>M-Pesa receipt</th><th>Receipt</th></tr></thead><tbody id="portalRentHistory"><tr><td colspan="5">Loading…</td></tr></tbody></table></div></section>
   </div></section>
-  <section class="card portal-extra wide" id="portal-agreement" hidden><div class="card-head"><h2>Tenancy agreement</h2></div><div class="card-body"><p class="hint">View or download the copy of your signed tenancy agreement uploaded by the property office.</p><p class="notice" id="portalAgreementEmpty" hidden>No tenancy agreement has been uploaded to your account yet. Please contact the property office.</p><div class="agreement-meta" id="portalAgreementMeta"></div><div class="agreement-file-actions" id="portalAgreementFileActions" hidden><a class="btn" id="portalAgreementOpen" href="/api/me/rent/agreement/file" target="_blank" rel="noopener">View agreement</a><a class="btn secondary" id="portalAgreementDownload" href="/api/me/rent/agreement/file" download>Download copy</a></div><p class="hint">For a corrected or replacement copy, contact the property office.</p></div></section>
+  <section class="card portal-extra wide" id="portal-agreement" hidden><div class="card-head"><h2>Tenancy agreement</h2></div><div class="card-body"><p class="notice" id="portalAgreementEmpty" hidden>No tenancy agreement has been uploaded to your account yet. Please contact the property office.</p><div class="agreement-meta" id="portalAgreementMeta"></div><div class="agreement-file-actions" id="portalAgreementFileActions" hidden><a class="btn" id="portalAgreementOpen" href="/api/me/rent/agreement/file" target="_blank" rel="noopener">View agreement</a><a class="btn secondary" id="portalAgreementDownload" href="/api/me/rent/agreement/file" download>Download copy</a></div><p class="hint">For a corrected or replacement copy, contact the property office.</p></div></section>
 </main>
 
 <footer class="site-foot">
