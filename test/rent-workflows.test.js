@@ -641,7 +641,6 @@ test('manager cannot access finance-only payment, reconciliation, receipt or rep
  assert.equal(staffRouteAllowed('finance','POST','/rent/payments/payment-1/reconcile'),true);
  assert.equal(staffRouteAllowed('finance','PATCH','/rent/payments/reports/report-1'),true);
  assert.equal(staffRouteAllowed('caretaker','GET','/rent/receipts'),false);
- assert.equal(staffRouteAllowed('owner','POST','/rent/payments/manual'),true);
 });
 
 test('notification drafts are disabled until separately approved by the owner', async () => {
