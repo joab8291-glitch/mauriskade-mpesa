@@ -188,6 +188,24 @@ test('reminders are held without a configured provider and seven-day arrears cre
   } finally { await f.close(); }
 });
 
+test('rent credit reallocated to internet does not suppress overdue rent reminders', async () => {
+  const f = await fixture();
+  try {
+    const l = await f.lease({ meter: 'REMINDER-CREDIT-1', ref: 'RENT-RCRD1' });
+    const due = new Date(new Date(today() + 'T00:00:00Z').getTime() - 7 * 86400000).toISOString().slice(0, 10);
+    const start = new Date(new Date(due + 'T00:00:00Z').getTime() - 20 * 86400000).toISOString().slice(0, 10);
+    const periodEnd = new Date(new Date(due + 'T00:00:00Z').getTime() - 10 * 86400000).toISOString().slice(0, 10);
+    const charge = (await f.query("INSERT INTO rent_charges(lease_id,period_start,period_end,due_date,amount,charge_type) VALUES($1,$2::date,$3::date,$4::date,3000,'rent') RETURNING id", [l.id, start, periodEnd, due])).rows[0];
+    await f.query("INSERT INTO rent_payments(lease_id,rent_account_ref,amount,method,status,transaction_time,external_reference,verified_by,verification_note) VALUES($1,$2,3000,'manual','confirmed',now(),'RCRD-REMINDER-1','finance','Verified rent credit')", [l.id, l.rent_account_ref]);
+    const approval = (await f.query("INSERT INTO rent_approvals(action_type,lease_id,payload,reason,requested_by,requested_by_name,requested_by_role,status,decided_by,decided_by_name,decided_by_role,decision_note,decided_at) VALUES('rent_to_internet',$1,'{}'::jsonb,'Approved internet reallocation','owner','Owner','owner','approved','checker','Checker','owner','Approved',now()) RETURNING id", [l.id])).rows[0];
+    await f.query("INSERT INTO rent_service_reallocations(lease_id,direction,amount,approval_id,note,created_by) VALUES($1,'rent_to_internet',3000,$2,'Approved rent credit moved to internet','owner')", [l.id, approval.id]);
+    await runRentAutomation(f.pool, {});
+    const job = (await f.query("SELECT status,amount_due FROM rent_reminder_jobs WHERE charge_id=$1 AND reminder_type='overdue_7'", [charge.id])).rows[0];
+    assert.equal(job.status, 'blocked_config');
+    assert.equal(Number(job.amount_due), 3000);
+  } finally { await f.close(); }
+});
+
 test('encrypted backup can be decrypted and restored into temporary staging tables', async () => {
   const key = 'test-backup-encryption-key-longer-than-32-chars';
   const f = await fixture({ RENT_BACKUP_ENCRYPTION_KEY: key });
