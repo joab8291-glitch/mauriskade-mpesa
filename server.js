@@ -969,7 +969,7 @@ app.post('/api/admin/staff',requireOwnerStaffAdmin,wrap(async(req,res)=>{
   if(role==='caretaker'&&(!propertyIds.length||propertyIds.some(id=>!uuid.test(id))))return res.status(400).json({ok:false,message:'Assign at least one valid property to a caretaker.'});
   if(role!=='caretaker'&&propertyIds.length)return res.status(400).json({ok:false,message:'Property assignments are only used for caretaker accounts.'});
   if(propertyIds.length){const n=Number((await pool.query("SELECT count(*)::int n FROM properties WHERE id=ANY($1::uuid[]) AND status='active'",[propertyIds])).rows[0].n);if(n!==propertyIds.length)return res.status(400).json({ok:false,message:'One or more selected properties are unavailable.'});}
-  const temporaryPassword=genPassword(14),client=await pool.connect();
+  const temporaryPassword=genPassword(8),client=await pool.connect();
   try{await client.query('BEGIN');const item=(await client.query('INSERT INTO admin_staff(username,display_name,password_hash,role,created_by,must_change_password) VALUES($1,$2,$3,$4,$5,true) RETURNING id,username,display_name,role,active,last_login_at,created_at',[username,displayName,await hashPassword(temporaryPassword),role,req.adminActor.username||req.adminActor.id])).rows[0];for(const id of propertyIds)await client.query('INSERT INTO admin_staff_property_assignments(staff_id,property_id) VALUES($1,$2)',[item.id,id]);await client.query("INSERT INTO admin_actions(action,detail,status,actor_id,actor_name,actor_role,actor_username,actor_source,entity_type,entity_id) VALUES('STAFF_ACCOUNT_CREATED',$1,'DONE',$2,$3,$4,$5,$6,'staff',$7)",[JSON.stringify({staffId:item.id,username,role,propertyIds}),req.adminActor.id,req.adminActor.displayName,req.adminActor.role,req.adminActor.username,req.adminActor.source,String(item.id)]);await client.query('COMMIT');res.status(201).json({ok:true,staff:{...item,property_ids:propertyIds},temporaryPassword});}
   catch(e){await client.query('ROLLBACK').catch(()=>{});if(e.code==='23505')return res.status(409).json({ok:false,message:'That staff username is already in use.'});throw e;}finally{client.release();}
 }));
@@ -1003,7 +1003,7 @@ app.patch('/api/admin/staff/:id',requireOwnerStaffAdmin,wrap(async(req,res)=>{
   res.json({ok:true,staff:result.rows[0]});
 }));
 app.post('/api/admin/staff/:id/reset-password',requireOwnerStaffAdmin,wrap(async(req,res)=>{
- const temporaryPassword=genPassword(14);
+ const temporaryPassword=genPassword(8);
  const result=await pool.query('UPDATE admin_staff SET password_hash=$2,must_change_password=true,updated_at=now() WHERE id=$1 RETURNING id,username,display_name,role',[req.params.id,await hashPassword(temporaryPassword)]);
  if(!result.rowCount)return res.status(404).json({ok:false,message:'Staff account not found.'});
  await pool.query('DELETE FROM admin_staff_sessions WHERE staff_id=$1',[req.params.id]);
