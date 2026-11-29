@@ -618,6 +618,31 @@ test('finance staff cannot edit notification templates or access SMS test contro
  assert.equal(staffRouteAllowed('owner','POST','/rent/notifications/test'),false);
 });
 
+test('manager cannot access finance-only payment, reconciliation, receipt or reporting routes', () => {
+ const deniedGet=[
+  '/rent/payments/all','/rent/payments/unallocated','/rent/receipts',
+  '/rent/receipts/receipt-1/pdf','/rent/reports','/rent/reports/export',
+  '/rent/reports/extended','/rent/deposits/refunds/pending','/rent/credit-refunds'
+ ];
+ for(const path of deniedGet)assert.equal(staffRouteAllowed('manager','GET',path),false,path);
+ const deniedPost=[
+  '/rent/payments/manual','/rent/payments/payment-1/reconcile',
+  '/rent/deposits/lease-1/receive','/rent/credit-refunds/refund-1/cancel'
+ ];
+ for(const path of deniedPost)assert.equal(staffRouteAllowed('manager','POST',path),false,path);
+ assert.equal(staffRouteAllowed('manager','PATCH','/rent/payments/reports/report-1'),false);
+ // Managers retain operational context and can submit requests for independent approval.
+ assert.equal(staffRouteAllowed('manager','GET','/rent/payments/reports'),true);
+ assert.equal(staffRouteAllowed('manager','GET','/rent/reports/ageing'),true);
+ assert.equal(staffRouteAllowed('manager','POST','/rent/approvals'),true);
+ assert.equal(staffRouteAllowed('manager','POST','/rent/leases/lease-1/notice-date'),true);
+ // Finance retains the finance workflows; caretaker remains restricted.
+ assert.equal(staffRouteAllowed('finance','POST','/rent/payments/manual'),true);
+ assert.equal(staffRouteAllowed('finance','POST','/rent/payments/payment-1/reconcile'),true);
+ assert.equal(staffRouteAllowed('finance','PATCH','/rent/payments/reports/report-1'),true);
+ assert.equal(staffRouteAllowed('caretaker','GET','/rent/receipts'),false);
+});
+
 test('notification drafts are disabled until separately approved by the owner', async () => {
  const f=await fixture();try{
   const before=await f.call('GET','/api/admin/rent/notifications/config',{},'manager','manager-1');
