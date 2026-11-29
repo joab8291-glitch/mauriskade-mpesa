@@ -605,3 +605,30 @@ test('notification drafts are disabled until separately approved by the owner', 
   assert.equal(approved.body.template.enabled,true);
  }finally{await f.close();}
 });
+
+test('rent waivers require independent approval and post a distinct fully allocated ledger transaction', async () => {
+ const f=await fixture();try{
+  const l=await f.lease({rent:5000,start:today()});
+  await generateCharges(f.pool,l.id);
+  const request=await f.call('POST','/api/admin/rent/approvals',{
+   actionType:'rent_waiver',leaseId:l.id,payload:{amount:1250,note:'Approved partial waiver after documented review'},
+   reason:'Owner-approved rent relief for verified tenant hardship'
+  },'manager','waiver-maker');
+  assert.equal(request.statusCode,201);
+  const selfApprove=await f.call('POST','/api/admin/rent/approvals/'+request.body.approval.id+'/decide',
+   {decision:'approved',note:'I am the maker and cannot approve'},'manager','waiver-maker');
+  assert.equal(selfApprove.statusCode,409);
+  const approved=await f.call('POST','/api/admin/rent/approvals/'+request.body.approval.id+'/decide',
+   {decision:'approved',note:'Independent approval after reviewing supporting evidence'},'finance','finance-checker');
+  assert.equal(approved.statusCode,200);
+  const waiver=await f.query('SELECT w.amount,w.note,p.method,p.status,p.raw_payload FROM rent_waivers w JOIN rent_payments p ON p.id=w.payment_id WHERE w.approval_id=$1',[request.body.approval.id]);
+  assert.equal(waiver.rows.length,1);
+  assert.equal(Number(waiver.rows[0].amount),1250);
+  assert.equal(waiver.rows[0].method,'credit_adjustment');
+  assert.equal(waiver.rows[0].raw_payload.source,'approved_rent_waiver');
+  const allocated=await f.query('SELECT COALESCE(sum(a.amount),0)::int n FROM rent_allocations a JOIN rent_waivers w ON w.payment_id=a.payment_id WHERE w.approval_id=$1 AND a.reversed_at IS NULL',[request.body.approval.id]);
+  assert.equal(Number(allocated.rows[0].n),1250);
+  const remaining=await f.query('SELECT COALESCE(sum(c.amount-COALESCE(a.paid,0)),0)::int n FROM rent_charges c LEFT JOIN (SELECT charge_id,sum(amount) paid FROM rent_allocations WHERE reversed_at IS NULL GROUP BY charge_id) a ON a.charge_id=c.id WHERE c.lease_id=$1 AND c.voided_at IS NULL AND c.due_date<=$2::date',[l.id,today()]);
+  assert.equal(Number(remaining.rows[0].n),3750);
+ }finally{await f.close();}
+});
