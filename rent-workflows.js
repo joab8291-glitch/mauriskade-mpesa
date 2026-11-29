@@ -333,9 +333,12 @@ function registerRentWorkflowRoutes({app,pool,env={}}){
    await prorateFinalCharge(client,old.id,end,actor(req).id);
    await releaseFutureRentCharges(client,old.id,end,actor(req).id);
    if(newMeter){
-    const revoked=(await client.query('UPDATE users SET disabled=true WHERE meter_code=$1 RETURNING id',[newMeter])).rows;
-    if(revoked.length){loginDisabled=true;await client.query('DELETE FROM sessions WHERE user_id=ANY($1::uuid[])',[revoked.map(x=>x.id)]);}
+    if(newMeter!==old.meter_code){const revoked=(await client.query('UPDATE users SET disabled=true WHERE meter_code=$1 RETURNING id',[newMeter])).rows;if(revoked.length){loginDisabled=true;await client.query('DELETE FROM sessions WHERE user_id=ANY($1::uuid[])',[revoked.map(x=>x.id)]);}}
     await client.query('UPDATE meters SET tenant_name=$2,flat=$3,rent_account_ref=$4,tenant_email=$5 WHERE meter_code=$1',[newMeter,old.tenant_name,newUnit,ref,old.tenant_email]);
+   }
+   if(end<today()){
+    const outgoing=(await client.query('UPDATE users SET disabled=true WHERE rent_lease_id=$1 OR ($2::text IS NOT NULL AND meter_code=$2) RETURNING id',[old.id,old.meter_code])).rows;
+    if(outgoing.length){loginDisabled=true;await client.query('DELETE FROM sessions WHERE user_id=ANY($1::uuid[])',[outgoing.map(x=>x.id)]);}
    }
    next=(await client.query("INSERT INTO rent_leases(meter_code,tenant_name,unit_label,rent_account_ref,rent_amount,billing_frequency,start_date,due_day,security_deposit,tenant_email,tenant_phone,property_unit_id,agreement_terms) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$10,$9,$11,$12,$13) RETURNING *",[newMeter,old.tenant_name,newUnit,ref,amount,freq,start,day,old.tenant_email,old.security_deposit,old.tenant_phone,propertyUnitId,policyTerms])).rows[0];
    if(!newMeter){
