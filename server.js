@@ -954,7 +954,7 @@ function requireOwnerStaffAdmin(req,res,next){
   next();
 }
 app.get('/api/admin/staff',requireOwnerStaffAdmin,wrap(async(_req,res)=>{
-  const items=(await pool.query('SELECT id,username,display_name,role,active,last_login_at,created_at FROM admin_staff ORDER BY created_at DESC')).rows;
+  const items=(await pool.query("SELECT a.id,a.username,a.display_name,a.role,a.active,a.last_login_at,a.created_at,COALESCE(array_agg(p.property_id) FILTER(WHERE p.property_id IS NOT NULL),'{}'::uuid[]) property_ids FROM admin_staff a LEFT JOIN admin_staff_property_assignments p ON p.staff_id=a.id GROUP BY a.id ORDER BY a.created_at DESC")).rows;
   res.json({ok:true,items});
 }));
 app.post('/api/admin/staff',requireOwnerStaffAdmin,wrap(async(req,res)=>{
