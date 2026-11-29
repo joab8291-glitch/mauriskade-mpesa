@@ -342,7 +342,7 @@ CREATE INDEX IF NOT EXISTS admin_actions_entity_created_idx ON public.admin_acti
 -- must be decided by a different person. The legacy ADMIN_KEY owner is the bootstrap approver.
 CREATE TABLE IF NOT EXISTS public.rent_approvals (
  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
- action_type text NOT NULL CHECK(action_type IN ('deposit_refund','deposit_deduction','deposit_transfer','payment_reversal','rent_adjustment','opening_balance','final_settlement','rent_writeoff','formal_notice','payment_plan','final_settlement')),
+ action_type text NOT NULL CHECK(action_type IN ('deposit_refund','deposit_deduction','deposit_transfer','payment_reversal','rent_adjustment','opening_balance','final_settlement','rent_writeoff','formal_notice','payment_plan','rent_credit_refund','rent_credit_transfer','rent_to_internet','internet_to_rent','rent_waiver')),
  resource_id uuid,
  lease_id uuid REFERENCES public.rent_leases(id),
  payload jsonb NOT NULL DEFAULT '{}'::jsonb,
@@ -376,8 +376,7 @@ ALTER TABLE public.rent_waivers ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON TABLE public.rent_waivers FROM anon, authenticated;
 
 ALTER TABLE public.rent_approvals DROP CONSTRAINT IF EXISTS rent_approvals_action_type_check;
-ALTER TABLE public.rent_approvals ADD CONSTRAINT rent_approvals_action_type_check
- CHECK(action_type IN ('deposit_refund','deposit_deduction','deposit_transfer','payment_reversal','rent_adjustment','opening_balance','final_settlement','rent_writeoff','formal_notice','payment_plan','rent_credit_refund','rent_credit_transfer','rent_to_internet','internet_to_rent','rent_waiver'));
+ALTER TABLE public.rent_approvals ADD CONSTRAINT rent_approvals_action_type_check CHECK(action_type IN ('deposit_refund','deposit_deduction','deposit_transfer','payment_reversal','rent_adjustment','opening_balance','final_settlement','rent_writeoff','formal_notice','payment_plan','rent_credit_refund','rent_credit_transfer','rent_to_internet','internet_to_rent','rent_waiver'));
 CREATE TABLE IF NOT EXISTS public.rent_deposit_transactions (
  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
  lease_id uuid NOT NULL REFERENCES public.rent_leases(id),
@@ -599,7 +598,7 @@ BEGIN
 END $$;
 
 ALTER TABLE public.rent_approvals DROP CONSTRAINT IF EXISTS rent_approvals_action_type_check;
-ALTER TABLE public.rent_approvals ADD CONSTRAINT rent_approvals_action_type_check CHECK(action_type IN ('deposit_refund','deposit_deduction','deposit_transfer','payment_reversal','rent_adjustment','opening_balance','final_settlement','rent_writeoff','formal_notice','payment_plan','rent_credit_refund'));
+ALTER TABLE public.rent_approvals ADD CONSTRAINT rent_approvals_action_type_check CHECK(action_type IN ('deposit_refund','deposit_deduction','deposit_transfer','payment_reversal','rent_adjustment','opening_balance','final_settlement','rent_writeoff','formal_notice','payment_plan','rent_credit_refund','rent_credit_transfer','rent_to_internet','internet_to_rent','rent_waiver'));
 ALTER TABLE public.rent_settlements ADD COLUMN IF NOT EXISTS rent_credit_balance integer NOT NULL DEFAULT 0;
 ALTER TABLE public.rent_settlements ADD COLUMN IF NOT EXISTS proposed_credit_refund integer NOT NULL DEFAULT 0;
 CREATE TABLE IF NOT EXISTS public.rent_credit_refunds (
@@ -653,7 +652,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS rent_deposit_reference_uidx ON public.rent_dep
 CREATE UNIQUE INDEX IF NOT EXISTS rent_followup_null_charge_uidx ON public.rent_followup_tasks(lease_id,task_type,due_date) WHERE charge_id IS NULL;
 
 ALTER TABLE public.rent_approvals DROP CONSTRAINT IF EXISTS rent_approvals_action_type_check;
-ALTER TABLE public.rent_approvals ADD CONSTRAINT rent_approvals_action_type_check CHECK(action_type IN ('deposit_refund','deposit_deduction','deposit_transfer','payment_reversal','rent_adjustment','opening_balance','final_settlement','rent_writeoff','formal_notice','payment_plan','rent_credit_refund','rent_credit_transfer'));
+ALTER TABLE public.rent_approvals ADD CONSTRAINT rent_approvals_action_type_check CHECK(action_type IN ('deposit_refund','deposit_deduction','deposit_transfer','payment_reversal','rent_adjustment','opening_balance','final_settlement','rent_writeoff','formal_notice','payment_plan','rent_credit_refund','rent_credit_transfer','rent_to_internet','internet_to_rent','rent_waiver'));
 CREATE TABLE IF NOT EXISTS public.rent_credit_transfers (
  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
  from_lease_id uuid NOT NULL REFERENCES public.rent_leases(id),
@@ -777,7 +776,7 @@ BEGIN
  END LOOP;
 END $$;
 ALTER TABLE public.rent_approvals DROP CONSTRAINT IF EXISTS rent_approvals_action_type_check;
-ALTER TABLE public.rent_approvals ADD CONSTRAINT rent_approvals_action_type_check CHECK(action_type IN ('deposit_refund','deposit_deduction','deposit_transfer','payment_reversal','rent_adjustment','opening_balance','final_settlement','rent_writeoff','formal_notice','payment_plan','rent_credit_refund','rent_credit_transfer','rent_to_internet','internet_to_rent'));
+ALTER TABLE public.rent_approvals ADD CONSTRAINT rent_approvals_action_type_check CHECK(action_type IN ('deposit_refund','deposit_deduction','deposit_transfer','payment_reversal','rent_adjustment','opening_balance','final_settlement','rent_writeoff','formal_notice','payment_plan','rent_credit_refund','rent_credit_transfer','rent_to_internet','internet_to_rent','rent_waiver'));
 
 INSERT INTO public.rent_notification_templates(template_key,channel,subject,body,enabled,updated_by)
 SELECT x.template_key,x.channel,x.subject,x.body,false,'system-default'
