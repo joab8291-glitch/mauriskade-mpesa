@@ -609,6 +609,17 @@ test('tenancy policy settings require complete owner-entered terms and are owner
  }finally{await f.close();}
 });
 
+test('finance staff cannot edit notification templates or access SMS test controls', async () => {
+ const f=await fixture();try{
+  let r=await f.call('PATCH','/api/admin/rent/notifications/templates/before_due/sms',{subject:'',body:'Hello {tenant_name}, your rent is due.'},'finance','finance-1');
+  assert.equal(r.statusCode,403);
+  r=await f.call('POST','/api/admin/rent/notifications/test',{phone:'0712345678',message:'test'},'finance','finance-1');
+  assert.equal(r.statusCode,403);
+  r=await f.call('PATCH','/api/admin/rent/notifications/templates/before_due/sms',{subject:'',body:'Hello {tenant_name}, your rent is due.'},'manager','manager-1');
+  assert.notEqual(r.statusCode,403);
+ }finally{await f.close();}
+});
+
 test('notification drafts are disabled until separately approved by the owner', async () => {
  const f=await fixture();try{
   const before=await f.call('GET','/api/admin/rent/notifications/config',{},'manager','manager-1');
