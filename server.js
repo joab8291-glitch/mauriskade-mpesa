@@ -964,11 +964,14 @@ app.post('/api/admin/staff',requireOwnerStaffAdmin,wrap(async(req,res)=>{
   if(!/^[a-z0-9][a-z0-9._-]{2,39}$/.test(username)) return res.status(400).json({ok:false,message:'Username must be 3–40 characters using letters, numbers, dots, underscores or hyphens.'});
   if(displayName.length<2||displayName.length>100) return res.status(400).json({ok:false,message:'Enter a display name between 2 and 100 characters.'});
   if(!['manager','finance','caretaker'].includes(role)) return res.status(400).json({ok:false,message:'Choose manager, finance or caretaker.'});
-  const temporaryPassword=genPassword(14);
-  try{
-    const item=(await pool.query('INSERT INTO admin_staff(username,display_name,password_hash,role,created_by,must_change_password) VALUES($1,$2,$3,$4,$5,true) RETURNING id,username,display_name,role,active,last_login_at,created_at',[username,displayName,await hashPassword(temporaryPassword),role,req.adminActor.username||req.adminActor.id])).rows[0];
-    res.status(201).json({ok:true,staff:item,temporaryPassword});
-  }catch(e){if(e.code==='23505')return res.status(409).json({ok:false,message:'That staff username is already in use.'});throw e;}
+  const propertyIds=[...new Set(Array.isArray(req.body?.propertyIds)?req.body.propertyIds.map(String):[])];
+  const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+  if(role==='caretaker'&&(!propertyIds.length||propertyIds.some(id=>!uuid.test(id))))return res.status(400).json({ok:false,message:'Assign at least one valid property to a caretaker.'});
+  if(role!=='caretaker'&&propertyIds.length)return res.status(400).json({ok:false,message:'Property assignments are only used for caretaker accounts.'});
+  if(propertyIds.length){const n=Number((await pool.query("SELECT count(*)::int n FROM properties WHERE id=ANY($1::uuid[]) AND status='active'",[propertyIds])).rows[0].n);if(n!==propertyIds.length)return res.status(400).json({ok:false,message:'One or more selected properties are unavailable.'});}
+  const temporaryPassword=genPassword(14),client=await pool.connect();
+  try{await client.query('BEGIN');const item=(await client.query('INSERT INTO admin_staff(username,display_name,password_hash,role,created_by,must_change_password) VALUES($1,$2,$3,$4,$5,true) RETURNING id,username,display_name,role,active,last_login_at,created_at',[username,displayName,await hashPassword(temporaryPassword),role,req.adminActor.username||req.adminActor.id])).rows[0];for(const id of propertyIds)await client.query('INSERT INTO admin_staff_property_assignments(staff_id,property_id) VALUES($1,$2)',[item.id,id]);await client.query('COMMIT');res.status(201).json({ok:true,staff:{...item,property_ids:propertyIds},temporaryPassword});}
+  catch(e){await client.query('ROLLBACK').catch(()=>{});if(e.code==='23505')return res.status(409).json({ok:false,message:'That staff username is already in use.'});throw e;}finally{client.release();}
 }));
 app.patch('/api/admin/staff/:id',requireOwnerStaffAdmin,wrap(async(req,res)=>{
   if(typeof req.body?.active!=='boolean') return res.status(400).json({ok:false,message:'Provide active as true or false.'});
