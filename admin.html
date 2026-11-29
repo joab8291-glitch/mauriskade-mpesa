@@ -598,7 +598,7 @@ let key = '', staffToken = '', staffRole = '', isStaff = false;
 let S = null, T = null, trendMetric = 'amount';
 let offset = 0;
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-function say(s, bad=false){$('#message').textContent=s;$('#message').className='notice'+(bad?' bad':s==='Connected.'?' connected':'');}
+function say(s, bad=false){const feedback=$('#authFeedback');if(feedback&&!$('#authPanel').classList.contains('hidden')){feedback.textContent=s||'';feedback.style.color=bad?'#b42332':'#16845f';return;}$('#message').textContent=s;$('#message').className='notice'+(bad?' bad':s==='Connected.'?' connected':'');}
 async function api(path, opts={}) {
   const headers={...(opts.headers||{}),'x-admin-key':key,'Content-Type':'application/json'};if(staffToken)headers.Authorization='Bearer '+staffToken;const r=await fetch(path,{...opts,headers});
   let j={};try{j=await r.json()}catch{}
