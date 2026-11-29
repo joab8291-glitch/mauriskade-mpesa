@@ -372,7 +372,7 @@ function registerRentRoutes({app,pool,requireUser,requireReady,normPhone,darajaP
  }));
  app.get(admin+'/leases',wrap(async(req,res)=>{
   const role=req.adminActor?.role||'owner';let sql,params=[];
-  if(role==='caretaker'){sql=`SELECT l.id,l.meter_code,l.tenant_name,l.unit_label,l.start_date,l.end_date,l.status FROM rent_leases l LEFT JOIN property_units u ON u.id=l.property_unit_id WHERE u.property_id=ANY($1::uuid[]) ORDER BY l.created_at DESC`;params=[req.adminActor.assignedPropertyIds||[]];}
+  if(role==='caretaker'){sql=`SELECT l.id,l.meter_code,l.tenant_name,l.unit_label,l.start_date,l.end_date,l.status FROM rent_leases l LEFT JOIN property_units u ON u.id=l.property_unit_id OR (l.property_unit_id IS NULL AND u.meter_code=l.meter_code) WHERE u.property_id=ANY($1::uuid[]) ORDER BY l.created_at DESC`;params=[req.adminActor.assignedPropertyIds||[]];}
   else if(role==='finance')sql=`SELECT l.id,l.tenant_name,l.unit_label,l.rent_account_ref,l.rent_amount,l.billing_frequency,l.start_date,l.end_date,l.due_day,l.status FROM rent_leases l ORDER BY l.created_at DESC`;
   else sql='SELECT l.*,COALESCE(l.tenant_phone,m.phone) AS phone FROM rent_leases l LEFT JOIN meters m ON m.meter_code=l.meter_code ORDER BY l.created_at DESC';
   const items=(await pool.query(sql,params)).rows;res.json({ok:true,items});
