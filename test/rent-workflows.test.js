@@ -79,7 +79,7 @@ test('deposit refunds require independent approval and actual payment reference'
     assert.equal(r.statusCode, 201);
     const approvalId = r.body.approval.id;
     r = await f.call('POST', `/api/admin/rent/approvals/${approvalId}/decide`, { decision: 'approved', note: 'Verified inspection and deposit ledger' }, 'manager', 'manager-maker');
-    assert.equal(r.statusCode, 409, 'maker cannot approve their own request');
+    assert.equal(r.statusCode, 403, 'manager cannot make financial approval decisions, including on their own request');
     r = await f.call('POST', `/api/admin/rent/approvals/${approvalId}/decide`, { decision: 'approved', note: 'Verified inspection and deposit ledger' }, 'finance', 'finance-checker');
     assert.equal(r.statusCode, 200);
     let pending = (await f.query("SELECT id FROM rent_deposit_transactions WHERE lease_id=$1 AND kind='refund' AND status='approved_pending'", [l.id])).rows[0];
@@ -626,10 +626,29 @@ test('notification drafts are disabled until separately approved by the owner', 
   assert.equal(draft.statusCode,200);
   assert.equal(draft.body.template.enabled,false);
   const selfApprove=await f.call('POST','/api/admin/rent/notifications/templates/before_due/sms/approve',{},'owner','manager-1');
-  assert.equal(selfApprove.statusCode,409);
+  assert.equal(selfApprove.statusCode,409,'notification template approval remains owner-only');
   const approved=await f.call('POST','/api/admin/rent/notifications/templates/before_due/sms/approve',{},'owner','owner-1');
   assert.equal(approved.statusCode,200);
   assert.equal(approved.body.template.enabled,true);
+ }finally{await f.close();}
+});
+
+test('manager approval inbox is limited to requests they submitted and managers cannot decide requests', async () => {
+ const f=await fixture();try{
+  const l=await f.lease();
+  const own=await f.call('POST','/api/admin/rent/approvals',{actionType:'rent_adjustment',leaseId:l.id,payload:{amount:500,kind:'credit'},reason:'Manager requests a verified rent credit adjustment'},'manager','manager-inbox');
+  assert.equal(own.statusCode,201);
+  const other=await f.call('POST','/api/admin/rent/approvals',{actionType:'rent_adjustment',leaseId:l.id,payload:{amount:300,kind:'debit'},reason:'Finance records an independent adjustment request'},'finance','finance-inbox');
+  assert.equal(other.statusCode,201);
+  const managerInbox=await f.call('GET','/api/admin/rent/approvals',{},'manager','manager-inbox');
+  assert.equal(managerInbox.statusCode,200);
+  assert.deepEqual(managerInbox.body.items.map(x=>x.id),[own.body.approval.id]);
+  const financeInbox=await f.call('GET','/api/admin/rent/approvals',{},'finance','finance-inbox');
+  assert.equal(financeInbox.statusCode,200);
+  assert.ok(financeInbox.body.items.some(x=>x.id===own.body.approval.id));
+  assert.ok(financeInbox.body.items.some(x=>x.id===other.body.approval.id));
+  const forbidden=await f.call('POST','/api/admin/rent/approvals/'+own.body.approval.id+'/decide',{decision:'approved',note:'Reviewed supporting evidence and approve request'},'manager','manager-reviewer');
+  assert.equal(forbidden.statusCode,403);
  }finally{await f.close();}
 });
 
@@ -644,7 +663,7 @@ test('rent waivers require independent approval and post a distinct fully alloca
   assert.equal(request.statusCode,201);
   const selfApprove=await f.call('POST','/api/admin/rent/approvals/'+request.body.approval.id+'/decide',
    {decision:'approved',note:'I am the maker and cannot approve'},'manager','waiver-maker');
-  assert.equal(selfApprove.statusCode,409);
+  assert.equal(selfApprove.statusCode,403,'manager cannot make financial approval decisions');
   const approved=await f.call('POST','/api/admin/rent/approvals/'+request.body.approval.id+'/decide',
    {decision:'approved',note:'Independent approval after reviewing supporting evidence'},'finance','finance-checker');
   assert.equal(approved.statusCode,200);
