@@ -771,3 +771,6 @@ FROM (VALUES
  ('overdue_7','email','Rent account follow-up','Dear {tenant_name},\\n\\nKSh {amount_due} remains outstanding for {period_start} to {period_end}. Please contact management to discuss payment or an arrangement. Reference {rent_account_ref}.')
 ) AS x(template_key,channel,subject,body)
 ON CONFLICT(template_key,channel) DO NOTHING;
+
+-- Cover the service-ledger allocation foreign key for charge lookups and parent maintenance.
+CREATE INDEX IF NOT EXISTS rent_service_allocations_charge_id_idx ON public.rent_service_allocations(charge_id);
