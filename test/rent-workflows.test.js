@@ -190,6 +190,24 @@ test('reminders are held without a configured provider and seven-day arrears cre
   } finally { await f.close(); }
 });
 
+test('OpenSMS is a valid reminder provider without a webhook URL', async () => {
+  const f = await fixture({ OPENSMS_API_TOKEN: 'test-token', OPENSMS_SENDER_ID: 'MAURISKADE' });
+  try {
+    const reminders = await f.call('GET', '/api/admin/rent/reminders', {}, 'manager', 'manager-1');
+    assert.equal(reminders.statusCode, 200);
+    assert.equal(reminders.body.configured, true);
+    assert.equal(reminders.body.openSmsConfigured, true);
+    assert.equal(reminders.body.webhookConfigured, false);
+    assert.equal(reminders.body.provider, 'OpenSMS');
+
+    const config = await f.call('GET', '/api/admin/rent/notifications/config', {}, 'manager', 'manager-1');
+    assert.equal(config.statusCode, 200);
+    assert.equal(config.body.providerConfigured, true);
+    assert.equal(config.body.openSmsConfigured, true);
+    assert.equal(config.body.webhookConfigured, false);
+  } finally { await f.close(); }
+});
+
 test('rent credit reallocated to internet does not suppress overdue rent reminders', async () => {
   const f = await fixture();
   try {
