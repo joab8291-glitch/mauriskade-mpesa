@@ -626,7 +626,7 @@ test('notification drafts are disabled until separately approved by the owner', 
   assert.equal(draft.statusCode,200);
   assert.equal(draft.body.template.enabled,false);
   const selfApprove=await f.call('POST','/api/admin/rent/notifications/templates/before_due/sms/approve',{},'owner','manager-1');
-  assert.equal(selfApprove.statusCode,403,'manager role cannot approve financial requests');
+  assert.equal(selfApprove.statusCode,409,'notification template approval remains owner-only');
   const approved=await f.call('POST','/api/admin/rent/notifications/templates/before_due/sms/approve',{},'owner','owner-1');
   assert.equal(approved.statusCode,200);
   assert.equal(approved.body.template.enabled,true);
@@ -663,7 +663,7 @@ test('rent waivers require independent approval and post a distinct fully alloca
   assert.equal(request.statusCode,201);
   const selfApprove=await f.call('POST','/api/admin/rent/approvals/'+request.body.approval.id+'/decide',
    {decision:'approved',note:'I am the maker and cannot approve'},'manager','waiver-maker');
-  assert.equal(selfApprove.statusCode,409);
+  assert.equal(selfApprove.statusCode,403,'manager cannot make financial approval decisions');
   const approved=await f.call('POST','/api/admin/rent/approvals/'+request.body.approval.id+'/decide',
    {decision:'approved',note:'Independent approval after reviewing supporting evidence'},'finance','finance-checker');
   assert.equal(approved.statusCode,200);
