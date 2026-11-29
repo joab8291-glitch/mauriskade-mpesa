@@ -136,6 +136,14 @@ tbody tr:hover td{background:#f8fbfe}
 }
 @media print{body{background:#fff}}
 
+
+/* Password visibility controls shared by sign-in and password-change forms */
+.password-wrap{position:relative;display:flex;align-items:center;width:100%}
+.password-wrap input{width:100%;padding-right:78px}
+.password-toggle{position:absolute;right:7px;z-index:2;width:auto;min-height:34px;padding:5px 10px;color:#08758c;background:#eaf5f8;border:1px solid #d6eaf0;border-radius:8px;font:700 .8rem/1.2 Inter,system-ui,sans-serif;cursor:pointer;box-shadow:none}
+.password-toggle:hover{background:#dff0f5}
+.password-toggle:focus-visible{outline:3px solid #36a8c0;outline-offset:2px}
+
 </style>
 <style>
 /* Customer portal layout. Colours, buttons, cards, chips and tables come from /theme.css. */
@@ -563,7 +571,10 @@ button,.btn{border-radius:10px}
           </div>
           <div class="field">
             <label for="loginPass">Password</label>
-            <input id="loginPass" type="password" autocomplete="current-password">
+            <div class="password-wrap">
+              <input id="loginPass" type="password" autocomplete="current-password" placeholder="Enter your password">
+              <button class="password-toggle" type="button" data-password-target="loginPass" aria-label="Show password" aria-pressed="false">Show</button>
+            </div>
             <p class="hint">Your password comes from <span class="bizName"></span>. If you don't have one, ask them.</p>
           </div>
           <button class="btn" id="loginBtn" type="submit">Sign in</button>
@@ -580,11 +591,11 @@ button,.btn{border-radius:10px}
         <form id="pwForm" novalidate>
           <div class="field">
             <label for="pwCur">Current password</label>
-            <input id="pwCur" type="password" autocomplete="current-password">
+            <div class="password-wrap"><input id="pwCur" type="password" autocomplete="current-password"><button class="password-toggle" type="button" data-password-target="pwCur" aria-label="Show current password" aria-pressed="false">Show</button></div>
           </div>
           <div class="field">
             <label for="pwNew">New password</label>
-            <input id="pwNew" type="password" autocomplete="new-password">
+            <div class="password-wrap"><input id="pwNew" type="password" autocomplete="new-password"><button class="password-toggle" type="button" data-password-target="pwNew" aria-label="Show new password" aria-pressed="false">Show</button></div>
             <p class="hint">At least 8 characters.</p>
           </div>
           <button class="btn" id="pwBtn" type="submit">Save password</button>
@@ -856,6 +867,9 @@ button,.btn{border-radius:10px}
     $('#whoLabel').textContent = bits.length ? bits.join(' · ') : (me.rentOnly ? 'Rent account' : 'Meter ' + me.meterCode);
     $('#userName').textContent = me.tenantName || (me.flat ? 'Flat ' + me.flat : 'My account');
   }
+
+  /* Password visibility is opt-in and scoped to each field. */
+  document.querySelectorAll('[data-password-target]').forEach(button=>button.addEventListener('click',()=>{const input=document.getElementById(button.dataset.passwordTarget);if(!input)return;const reveal=input.type==='password';input.type=reveal?'text':'password';button.textContent=reveal?'Hide':'Show';button.setAttribute('aria-label',(reveal?'Hide ':'Show ')+input.id.replace(/([A-Z])/g,' $1').toLowerCase());button.setAttribute('aria-pressed',String(reveal));input.focus();}));
 
   /* ---------- sign in ---------- */
   $('#loginForm').addEventListener('submit', async (e) => {
