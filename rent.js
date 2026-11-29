@@ -183,13 +183,12 @@ function makeOfficialRentReceiptPdf(d) {
  // A compact vector mark echoes the blue Mauriskade roof/building mark on the source receipt.
  ops.push('.08 .40 .70 rg 50 263 m 72 286 l 93 263 l 82 263 l 72 274 l 61 263 h f');
  ops.push('.10 .28 .56 rg 73 263 m 96 286 l 117 263 l 103 263 l 96 271 l 88 263 h f');
- txt('MAURISKADE',155,42,30,true,[.08,.08,.09]);
- txt('Apartments',225,72,18,true,[.06,.37,.70]);
+ txt('MAURISKADE APARTMENTS',155,48,25,true,[.08,.08,.09]);
  txt('P.O BOX 1556 - 00200 NAIROBI, KENYA',515,38,17,true,[.12,.12,.14]);
  txt('TEL. 0722840713  |  0707373889',515,72,17,true,[.12,.12,.14]);
  line(0,89,900,89,[.19,.27,.61],1.2);
  rect(108,95,194,34,[.16,.25,.55]);
- txt('Payment Receipt',120,119,24,false,[1,1,1]);
+ txt('PAYMENT RECEIPT',120,119,23,false,[1,1,1]);
  rect(538,95,129,34,[.16,.25,.55]);
  txt('Receipt no.',550,119,21,false,[1,1,1]);
  line(680,121,835,121,[.12,.12,.14],1);
@@ -218,8 +217,7 @@ function makeOfficialRentReceiptPdf(d) {
  checkbox(548,278,Number(d.others||0)>0);txt('Others'+(d.otherDescription?' — '+d.otherDescription:''),578,298,18,false);
  txt(Number(d.others||0)>0?Number(d.others).toLocaleString('en-KE'):'',760,298,16,true);line(748,304,850,304,[.12,.12,.14],.65);txt('/=',850,298,18);
  // Amount in words and figures.
- txt('Total:',60,337,22,true);
- txt('Amount received in words:',125,337,18,false);
+ txt('Total amount received in words:',60,337,18,true);
  const words=amountInWords(d.amount);
  txt(words.slice(0,67),290,337,17,false);
  if(words.length>67)txt(words.slice(67,134),95,371,16,false);
