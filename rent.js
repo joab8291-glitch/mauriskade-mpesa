@@ -244,7 +244,7 @@ function registerRentRoutes({app,pool,requireUser,requireReady,normPhone,darajaP
   const rows=(await pool.query(`SELECT date,description,amount,reference,allocated FROM (
    SELECT c.period_start::date date,'Rent charge '||to_char(c.period_start,'YYYY-MM-DD') description,c.amount::bigint amount,NULL::text reference,COALESCE((SELECT sum(a.amount) FROM rent_allocations a WHERE a.charge_id=c.id AND a.reversed_at IS NULL),0)::bigint allocated FROM rent_charges c WHERE c.lease_id=$1 AND c.voided_at IS NULL
    UNION ALL
-   SELECT COALESCE(p.transaction_time,p.created_at)::date,CASE WHEN p.method='credit_adjustment' THEN 'Approved ledger credit' ELSE 'Payment · '||p.method END,-p.amount::bigint,COALESCE(p.mpesa_receipt,p.external_reference),COALESCE((SELECT sum(a.amount) FROM rent_allocations a WHERE a.payment_id=p.id AND a.reversed_at IS NULL),0)::bigint FROM rent_payments p WHERE p.lease_id=$1 AND p.status IN ('confirmed','allocated')
+   SELECT COALESCE(p.transaction_time,p.created_at)::date,CASE WHEN p.raw_payload->>'source'='approved_rent_waiver' THEN 'Approved rent waiver' WHEN p.method='credit_adjustment' THEN 'Approved ledger credit' ELSE 'Payment · '||p.method END,-p.amount::bigint,COALESCE(p.mpesa_receipt,p.external_reference),COALESCE((SELECT sum(a.amount) FROM rent_allocations a WHERE a.payment_id=p.id AND a.reversed_at IS NULL),0)::bigint FROM rent_payments p WHERE p.lease_id=$1 AND p.status IN ('confirmed','allocated')
    UNION ALL
    SELECT created_at::date,'Rent credit refund ('||status||')',amount::bigint,external_reference,0::bigint FROM rent_credit_refunds WHERE lease_id=$1 AND status IN ('approved','paid')
    UNION ALL
