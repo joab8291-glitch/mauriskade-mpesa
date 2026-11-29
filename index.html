@@ -742,6 +742,8 @@ button,.btn{border-radius:10px}
 </footer>
 
 <script>
+document.addEventListener('click',function(event){const button=event.target.closest('[data-password-target]');if(!button)return;event.preventDefault();event.stopPropagation();const input=document.getElementById(button.getAttribute('data-password-target'));if(!input)return;const show=input.type==='password';input.type=show?'text':'password';button.textContent=show?'Hide':'Show';button.setAttribute('aria-label',(show?'Hide ':'Show ')+input.id.replace(/([A-Z])/g,' $1').toLowerCase());button.setAttribute('aria-pressed',String(show));input.focus();},true);
+
 (() => {
   'use strict';
   const $ = (s) => document.querySelector(s);
@@ -869,7 +871,7 @@ button,.btn{border-radius:10px}
   }
 
   /* Password visibility is opt-in and scoped to each field. */
-  document.querySelectorAll('[data-password-target]').forEach(button=>button.addEventListener('click',()=>{const input=document.getElementById(button.dataset.passwordTarget);if(!input)return;const reveal=input.type==='password';input.type=reveal?'text':'password';button.textContent=reveal?'Hide':'Show';button.setAttribute('aria-label',(reveal?'Hide ':'Show ')+input.id.replace(/([A-Z])/g,' $1').toLowerCase());button.setAttribute('aria-pressed',String(reveal));input.focus();}));
+  
 
   /* ---------- sign in ---------- */
   $('#loginForm').addEventListener('submit', async (e) => {
