@@ -294,6 +294,7 @@ END $rent_identity$;
 ALTER TABLE public.rent_leases ADD COLUMN IF NOT EXISTS notice_date date;
 ALTER TABLE public.rent_leases ADD COLUMN IF NOT EXISTS notice_end_date date;
 ALTER TABLE public.rent_leases ADD COLUMN IF NOT EXISTS tenant_email text;
+ALTER TABLE public.rent_leases ADD COLUMN IF NOT EXISTS tenant_phone text;
 ALTER TABLE public.meters ADD COLUMN IF NOT EXISTS tenant_email text;
 ALTER TABLE public.rent_leases ADD COLUMN IF NOT EXISTS security_deposit integer NOT NULL DEFAULT 0 CHECK(security_deposit>=0);
 
