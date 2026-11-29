@@ -182,9 +182,15 @@ CREATE TABLE IF NOT EXISTS public.rent_allocations (
 CREATE TABLE IF NOT EXISTS public.tenancy_agreements (
  id uuid PRIMARY KEY DEFAULT gen_random_uuid(), lease_id uuid NOT NULL REFERENCES public.rent_leases(id),
  version integer NOT NULL DEFAULT 1, title text NOT NULL DEFAULT 'Tenancy Agreement',
- body text NOT NULL, status text NOT NULL DEFAULT 'draft' CHECK(status IN ('draft','issued','superseded')),
+ body text, storage_path text, file_mime text, file_name text, file_size integer,
+ status text NOT NULL DEFAULT 'draft' CHECK(status IN ('draft','issued','superseded')),
  issued_at timestamptz, created_at timestamptz NOT NULL DEFAULT now(), UNIQUE(lease_id,version)
 );
+ALTER TABLE public.tenancy_agreements ALTER COLUMN body DROP NOT NULL;
+ALTER TABLE public.tenancy_agreements ADD COLUMN IF NOT EXISTS storage_path text;
+ALTER TABLE public.tenancy_agreements ADD COLUMN IF NOT EXISTS file_mime text;
+ALTER TABLE public.tenancy_agreements ADD COLUMN IF NOT EXISTS file_name text;
+ALTER TABLE public.tenancy_agreements ADD COLUMN IF NOT EXISTS file_size integer;
 CREATE SEQUENCE IF NOT EXISTS public.rent_receipt_number_seq START WITH 1 INCREMENT BY 1;
 CREATE TABLE IF NOT EXISTS public.rent_receipts (
  id uuid PRIMARY KEY DEFAULT gen_random_uuid(), payment_id uuid NOT NULL UNIQUE REFERENCES public.rent_payments(id),
@@ -281,7 +287,7 @@ CREATE TABLE IF NOT EXISTS public.property_units (
 ALTER TABLE public.rent_leases ADD COLUMN IF NOT EXISTS property_unit_id uuid REFERENCES public.property_units(id);
 -- Standalone rent units do not need a Hydro water meter.
 ALTER TABLE public.rent_leases ALTER COLUMN meter_code DROP NOT NULL;
-CREATE UNIQUE INDEX IF NOT EXISTS rent_leases_active_property_unit_uidx ON public.rent_leases(property_unit_id) WHERE status='active' AND property_unit_id IS NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS rent_leases_active_property_unit_uidx ON public.rent_leases(property_unit_id) WHERE status='active' AND property_unit_id IS NOT NULL AND end_date IS NULL;
 -- A customer login may belong to a legacy meter or one rent-only tenancy.
 ALTER TABLE public.users ALTER COLUMN meter_code DROP NOT NULL;
 ALTER TABLE public.users ADD COLUMN IF NOT EXISTS rent_lease_id uuid REFERENCES public.rent_leases(id) ON DELETE CASCADE;
