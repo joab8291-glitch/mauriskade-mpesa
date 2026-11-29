@@ -703,3 +703,62 @@ test('rent waivers require independent approval and post a distinct fully alloca
   assert.equal(Number(remaining.rows[0].n),3750);
  }finally{await f.close();}
 });
+
+test('manager rent permissions use an explicit allowlist and deny sensitive or future routes by default', () => {
+ const allowedGet=[
+  '/rent/meters','/rent/properties','/rent/units','/rent/occupancy','/rent/leases',
+  '/rent/payments/reports','/rent/reports/ageing','/rent/disputes','/rent/approvals',
+  '/rent/followups','/rent/followups/assignees','/rent/notices','/rent/terms',
+  '/rent/notifications/config','/rent/notifications/templates','/rent/service-ledger/lease-1',
+  '/rent/leases/lease-1/scheduled-changes','/rent/agreements/lease-1','/rent/agreements/agreement-1/file'
+ ];
+ for(const path of allowedGet)assert.equal(staffRouteAllowed('manager','GET',path),true,path);
+ const deniedGet=[
+  '/rent/payments/all','/rent/payments/unallocated','/rent/receipts','/rent/receipts/receipt-1/pdf',
+  '/rent/reports','/rent/reports/export','/rent/reports/extended','/rent/reports/ageing.csv',
+  '/rent/deposits/lease-1','/rent/deposits/refunds/pending','/rent/settlements',
+  '/rent/settlements/settlement-1/statement','/rent/settlements/settlement-1/statement.pdf',
+  '/rent/payment-plans','/rent/credit-refunds','/rent/new-sensitive-endpoint'
+ ];
+ for(const path of deniedGet)assert.equal(staffRouteAllowed('manager','GET',path),false,path);
+ const allowedPost=[
+  '/rent/properties','/rent/units','/rent/units/sync','/rent/leases',
+  '/rent/leases/lease-1/generate','/rent/leases/lease-1/transfer',
+  '/rent/leases/lease-1/scheduled-changes','/rent/leases/lease-1/notice-date',
+  '/rent/approvals','/rent/settlements/lease-1','/rent/disputes/lease-1',
+  '/rent/payment-plans/lease-1','/rent/notices/lease-1','/rent/notices/notice-1/send',
+  '/rent/service-charges/lease-1','/rent/service-reallocations/lease-1',
+  '/rent/agreements/lease-1','/rent/agreements/agreement-1/issue'
+ ];
+ for(const path of allowedPost)assert.equal(staffRouteAllowed('manager','POST',path),true,path);
+ const deniedPost=[
+  '/rent/payments/manual','/rent/payments/payment-1/reconcile',
+  '/rent/deposits/lease-1/receive','/rent/deposits/refunds/refund-1/mark-paid',
+  '/rent/approvals/approval-1/decide','/rent/credit-refunds/refund-1/mark-paid',
+  '/rent/credit-refunds/refund-1/cancel','/rent/bank-imports',
+  '/rent/new-sensitive-endpoint'
+ ];
+ for(const path of deniedPost)assert.equal(staffRouteAllowed('manager','POST',path),false,path);
+ const allowedPatch=[
+  '/rent/leases/lease-1','/rent/units/unit-1','/rent/disputes/dispute-1',
+  '/rent/followups/followup-1','/rent/notifications/templates/before_due/sms'
+ ];
+ for(const path of allowedPatch)assert.equal(staffRouteAllowed('manager','PATCH',path),true,path);
+ const deniedPatch=[
+  '/rent/payments/reports/report-1','/rent/settings','/rent/terms',
+  '/rent/notifications/templates/before_due/sms/approve','/rent/new-sensitive-endpoint'
+ ];
+ for(const path of deniedPatch)assert.equal(staffRouteAllowed('manager','PATCH',path),false,path);
+ assert.equal(staffRouteAllowed('manager','DELETE','/rent/leases/lease-1'),false);
+ assert.equal(staffRouteAllowed('manager','GET','/rent/new-sensitive-endpoint'),false);
+});
+
+test('finance retains finance permissions while caretaker remains assigned-property read-only', () => {
+ assert.equal(staffRouteAllowed('finance','POST','/rent/payments/manual'),true);
+ assert.equal(staffRouteAllowed('finance','GET','/rent/reports/ageing.csv'),true);
+ assert.equal(staffRouteAllowed('finance','GET','/rent/deposits/lease-1'),true);
+ assert.equal(staffRouteAllowed('finance','GET','/rent/settlements'),true);
+ assert.equal(staffRouteAllowed('caretaker','GET','/rent/leases'),true);
+ assert.equal(staffRouteAllowed('caretaker','GET','/rent/payments/all'),false);
+ assert.equal(staffRouteAllowed('caretaker','PATCH','/rent/units/unit-1'),false);
+});
