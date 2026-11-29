@@ -31,7 +31,7 @@ async function recordAdminAction(db, req, action, meter, detail, status='DONE') 
  return result;
 }
 const tenantPassword = () => crypto.randomBytes(9).toString('base64url');
-const tenantPasswordHash = password => {const salt=crypto.randomBytes(16),hash=crypto.scryptSync(password,salt,64);return `scrypt${salt.toString('base64')}${hash.toString('base64')}`;};
+const tenantPasswordHash = password => {const salt=crypto.randomBytes(16),hash=crypto.scryptSync(password,salt,64);return 'scrypt'+String.fromCharCode(36)+salt.toString('base64')+String.fromCharCode(36)+hash.toString('base64');};
 async function customerLease(pool,user){
  if(user.rent_lease_id)return (await pool.query("SELECT * FROM rent_leases WHERE id=$1 AND status='active' AND start_date<=$2::date AND (end_date IS NULL OR end_date>=$2::date)",[user.rent_lease_id,todayNairobi()])).rows[0]||null;
  if(!user.meter_code)return null;
