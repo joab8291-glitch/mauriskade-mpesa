@@ -1002,6 +1002,14 @@ app.patch('/api/admin/staff/:id',requireOwnerStaffAdmin,wrap(async(req,res)=>{
   await pool.query("INSERT INTO admin_actions(action,detail,status,actor_id,actor_name,actor_role,actor_username,actor_source,entity_type,entity_id) VALUES('STAFF_ACCESS_CHANGED',$1,'DONE',$2,$3,$4,$5,$6,'staff',$7)",[JSON.stringify({staffId:req.params.id,active:req.body.active}),req.adminActor.id,req.adminActor.displayName,req.adminActor.role,req.adminActor.username,req.adminActor.source,String(req.params.id)]);
   res.json({ok:true,staff:result.rows[0]});
 }));
+app.post('/api/admin/staff/:id/reset-password',requireOwnerStaffAdmin,wrap(async(req,res)=>{
+ const temporaryPassword=genPassword(14);
+ const result=await pool.query('UPDATE admin_staff SET password_hash=$2,must_change_password=true,updated_at=now() WHERE id=$1 RETURNING id,username,display_name,role',[req.params.id,await hashPassword(temporaryPassword)]);
+ if(!result.rowCount)return res.status(404).json({ok:false,message:'Staff account not found.'});
+ await pool.query('DELETE FROM admin_staff_sessions WHERE staff_id=$1',[req.params.id]);
+ await pool.query("INSERT INTO admin_actions(action,detail,status,actor_id,actor_name,actor_role,actor_username,actor_source,entity_type,entity_id) VALUES('STAFF_PASSWORD_RESET',$1,'DONE',$2,$3,$4,$5,$6,'staff',$7)",[JSON.stringify({staffId:req.params.id,username:result.rows[0].username}),req.adminActor.id,req.adminActor.displayName,req.adminActor.role,req.adminActor.username,req.adminActor.source,String(req.params.id)]);
+ res.json({ok:true,staff:result.rows[0],temporaryPassword,message:'Temporary password generated. Staff member must change it after signing in.'});
+}));
 app.post('/api/admin/staff/change-password',wrap(async(req,res)=>{
   const current=String(req.body&&req.body.currentPassword||''),next=String(req.body&&req.body.newPassword||'');
   if(!req.adminActor||req.adminActor.source!=='staff_session')return res.status(403).json({ok:false,message:'A staff session is required.'});
