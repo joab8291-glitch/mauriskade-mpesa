@@ -5,6 +5,7 @@ const path = require('node:path');
 const { PGlite } = require('@electric-sql/pglite');
 const { registerRentWorkflowRoutes, runRentAutomation, parseCsv, csvDate } = require('../rent-workflows');
 const { createReceipt, generateCharges } = require('../rent');
+const { staffRouteAllowed } = require('../staff-permissions');
 
 const schema = fs.readFileSync(path.join(__dirname, '..', 'schema.sql'), 'utf8');
 const today = () => new Date(Date.now() + 3 * 3600000).toISOString().slice(0, 10);
@@ -609,15 +610,13 @@ test('tenancy policy settings require complete owner-entered terms and are owner
  }finally{await f.close();}
 });
 
-test('finance staff cannot edit notification templates or access SMS test controls', async () => {
- const f=await fixture();try{
-  let r=await f.call('PATCH','/api/admin/rent/notifications/templates/before_due/sms',{subject:'',body:'Hello {tenant_name}, your rent is due.'},'finance','finance-1');
-  assert.equal(r.statusCode,403);
-  r=await f.call('POST','/api/admin/rent/notifications/test',{phone:'0712345678',message:'test'},'finance','finance-1');
-  assert.equal(r.statusCode,403);
-  r=await f.call('PATCH','/api/admin/rent/notifications/templates/before_due/sms',{subject:'',body:'Hello {tenant_name}, your rent is due.'},'manager','manager-1');
-  assert.notEqual(r.statusCode,403);
- }finally{await f.close();}
+test('finance staff cannot edit notification templates or access SMS test controls', () => {
+ const { staffRouteAllowed } = require('../staff-permissions');
+ assert.equal(staffRouteAllowed('finance','PATCH','/rent/notifications/templates/before_due/sms'),false);
+ assert.equal(staffRouteAllowed('finance','POST','/rent/notifications/test'),false);
+ assert.equal(staffRouteAllowed('manager','PATCH','/rent/notifications/templates/before_due/sms'),true);
+ assert.equal(staffRouteAllowed('manager','POST','/rent/notifications/test'),false);
+ assert.equal(staffRouteAllowed('owner','POST','/rent/notifications/test'),false);
 });
 
 test('notification drafts are disabled until separately approved by the owner', async () => {
