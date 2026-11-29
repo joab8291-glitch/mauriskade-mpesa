@@ -196,6 +196,27 @@ button:focus-visible,#tabs button:focus-visible{outline:3px solid #4ac3e7;outlin
  .home-metric-icon{width:34px;height:34px}
 }
 
+
+/* Accessible, compact sign-in layout */
+#authPanel{gap:0}
+.auth-top{width:min(100%,480px);padding:0}
+.auth-card{width:min(100%,480px);margin:22px 0 0;padding:clamp(22px,5vw,34px)}
+.auth-card h1{margin-bottom:8px}
+.auth-intro{margin:0 0 22px;color:#647887;font-size:.92rem}
+.auth-methods{display:grid;gap:16px}
+.auth-section{padding:18px;border:1px solid #e5edf1;border-radius:15px;background:#fff}
+.auth-section h2{margin:0 0 14px;font-size:1rem;color:#1c3948}
+.auth-section .field{margin:0 0 13px}
+.auth-section>button{width:100%;min-height:48px}
+.staff-section{background:#f8fafb}
+.auth-hint{margin:0 0 12px;color:#718491;font-size:.82rem;line-height:1.5}
+.password-wrap{position:relative;display:flex;align-items:center}
+.password-wrap input{width:100%;padding-right:76px}
+.password-toggle{position:absolute;right:7px;min-height:34px;padding:5px 10px;color:#0b6684;background:#eaf5f8;border:1px solid #d6eaf0;border-radius:8px;font-size:.8rem;font-weight:700}
+.password-toggle:hover:not(:disabled){background:#dff0f5;filter:none}
+.auth-feedback{min-height:1.35em;margin:14px 0 0;color:#b42332;font-size:.86rem;font-weight:600}
+@media(max-width:520px){.auth-card{margin-top:16px}.auth-section{padding:15px}}
+
 </style>
 <style>
 /* ===== Mauriskade admin: clean light SaaS workspace ===== */
@@ -343,9 +364,39 @@ tr:hover td{background:#f7fbfc}
   <div class="auth-top"><a class="brand" href="/admin"><svg class="ico" aria-hidden="true"><use href="#i-drop"/></svg><span>Mauriskade Management</span></a></div>
   <div class="auth-card">
     <p class="eyebrow">Secure administrator access</p>
-    <h1>Property Management</h1>
-    <div class="auth"><div class="field"><label for="adminKey">Owner administrator access key</label><input id="adminKey" type="password" autocomplete="current-password" placeholder="Enter owner access key"></div><button id="connect">Connect as owner</button><div style="border-top:1px solid var(--line);margin:12px 0;padding-top:14px"><p class="muted small">Staff sign in with an individual account issued by the property owner.</p><label for="staffUsername">Staff username</label><input id="staffUsername" autocomplete="username" placeholder="Your username"><label for="staffPassword">Staff password</label><input id="staffPassword" type="password" autocomplete="current-password" placeholder="Your password"><button class="secondary" id="staffConnect" type="button">Sign in as staff</button></div></div>
-    
+    <h1>Sign in to your workspace</h1>
+    <p class="auth-intro">Use your owner access key or your individual staff account.</p>
+    <div class="auth-methods">
+      <section class="auth-section" aria-labelledby="ownerSignInTitle">
+        <h2 id="ownerSignInTitle">Owner sign in</h2>
+        <div class="field">
+          <label for="adminKey">Owner access key</label>
+          <div class="password-wrap">
+            <input id="adminKey" type="password" autocomplete="current-password" placeholder="Enter owner access key" aria-describedby="ownerSignInHint">
+            <button class="password-toggle" type="button" data-password-target="adminKey" aria-label="Show owner access key" aria-pressed="false">Show</button>
+          </div>
+          <p class="auth-hint" id="ownerSignInHint">Enter the administrator access key configured for this property.</p>
+        </div>
+        <button id="connect" type="button">Sign in</button>
+      </section>
+      <section class="auth-section staff-section" aria-labelledby="staffSignInTitle">
+        <h2 id="staffSignInTitle">Staff sign in</h2>
+        <p class="auth-hint">Use the username and password issued by the property owner.</p>
+        <div class="field">
+          <label for="staffUsername">Username</label>
+          <input id="staffUsername" autocomplete="username" placeholder="Your staff username">
+        </div>
+        <div class="field">
+          <label for="staffPassword">Password</label>
+          <div class="password-wrap">
+            <input id="staffPassword" type="password" autocomplete="current-password" placeholder="Your password">
+            <button class="password-toggle" type="button" data-password-target="staffPassword" aria-label="Show staff password" aria-pressed="false">Show</button>
+          </div>
+        </div>
+        <button class="secondary" id="staffConnect" type="button">Sign in</button>
+      </section>
+    </div>
+    <p id="authFeedback" class="auth-feedback" role="alert" aria-live="polite"></p>
   </div>
 </div>
 
@@ -547,7 +598,7 @@ let key = '', staffToken = '', staffRole = '', isStaff = false;
 let S = null, T = null, trendMetric = 'amount';
 let offset = 0;
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-function say(s, bad=false){$('#message').textContent=s;$('#message').className='notice'+(bad?' bad':s==='Connected.'?' connected':'');}
+function say(s, bad=false){const feedback=$('#authFeedback');if(feedback&&!$('#authPanel').classList.contains('hidden')){feedback.textContent=s||'';feedback.style.color=bad?'#b42332':'#16845f';return;}$('#message').textContent=s;$('#message').className='notice'+(bad?' bad':s==='Connected.'?' connected':'');}
 async function api(path, opts={}) {
   const headers={...(opts.headers||{}),'x-admin-key':key,'Content-Type':'application/json'};if(staffToken)headers.Authorization='Bearer '+staffToken;const r=await fetch(path,{...opts,headers});
   let j={};try{j=await r.json()}catch{}
@@ -615,8 +666,7 @@ $('#agreementSave').addEventListener('click',async()=>{const leaseId=$('#agreeme
 $('#agreementIssue').addEventListener('click',async()=>{if(!agreementDraftId||agreementDraftLeaseId!==$('#agreementLease').value)return $('#agreementMsg').textContent='Upload an agreement for the selected tenancy before publishing.';if(!confirm('Publish this uploaded agreement to the selected customer?'))return;try{await post('/api/admin/rent/agreements/'+agreementDraftId+'/issue');$('#agreementMsg').textContent='Agreement published to the customer portal.';agreementDraftId='';agreementDraftLeaseId='';$('#agreementIssue').disabled=true;await loadAgreement();}catch(x){$('#agreementMsg').textContent=x.message}});
 $('#agreementFile').addEventListener('change',()=>{const f=$('#agreementFile').files[0];$('#agreementFilePreview').hidden=!f;if(f)$('#agreementFilePreview').textContent=f.name+' · '+Math.ceil(f.size/1024)+' KB';});
 
-$('#connect').addEventListener('click',connect);$('#staffConnect').addEventListener('click',connectStaff);$('#staffPassword').addEventListener('keydown',e=>{if(e.key==='Enter')connectStaff()});
-$('#adminKey').addEventListener('keydown',e=>{if(e.key==='Enter')connect()});
+$('#connect').addEventListener('click',connect);$('#staffConnect').addEventListener('click',connectStaff);$('#adminKey').addEventListener('keydown',e=>{if(e.key==='Enter')connect()});$('#staffPassword').addEventListener('keydown',e=>{if(e.key==='Enter')connectStaff()});document.querySelectorAll('[data-password-target]').forEach(button=>button.addEventListener('click',()=>{const input=document.getElementById(button.dataset.passwordTarget);if(!input)return;const reveal=input.type==='password';input.type=reveal?'text':'password';button.textContent=reveal?'Hide':'Show';button.setAttribute('aria-label',(reveal?'Hide ':'Show ')+input.getAttribute('aria-label')?.replace(/^(Show|Hide) /i,'').toLowerCase());button.setAttribute('aria-pressed',String(reveal));input.focus();}));
 $('#logout').addEventListener('click',async()=>{if(staffToken)await fetch('/api/admin/staff/logout',{method:'POST',headers:{Authorization:'Bearer '+staffToken}}).catch(()=>{});key='';staffToken='';staffRole='';isStaff=false;S=null;T=null;document.querySelectorAll('#tabs button').forEach(b=>b.hidden=false);document.querySelectorAll('.rent-feature-nav button').forEach(b=>b.hidden=false);document.querySelectorAll('[data-rent-view]').forEach(e=>e.classList.remove('hidden'));showApp(false);$('#meters').textContent='';$('#reviews').textContent='Disconnected.';say('Disconnected.')});
 async function loadSummary(){S=await api('/api/admin/summary');renderKpis()}
 $('#refresh').addEventListener('click',async()=>{try{await loadSummary();await Promise.all([loadOverview(),loadMeters(true)]);say('Dashboard refreshed.')}catch(e){say(e.message,true)}});
