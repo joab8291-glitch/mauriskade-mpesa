@@ -490,6 +490,69 @@ button,.btn{border-radius:10px}
  .portal-stat{min-height:0}
 }
 </style>
+
+<style>
+/* Mauriskade tenant portal: responsive account experience */
+:root{--tenant-canvas:#f4f7f9;--tenant-line:#e2e9ed;--tenant-ink:#17394c;--tenant-muted:#607887}
+body{background:var(--tenant-canvas);color:var(--tenant-ink);font-family:Inter,system-ui,-apple-system,"Segoe UI",sans-serif}
+.hero{background:#fff;border-bottom:1px solid var(--tenant-line);box-shadow:0 2px 12px rgba(20,50,65,.035)}
+.hero .brand{color:var(--tenant-ink)}
+.portal-nav{background:#172b33}
+.portal-tab{transition:background .15s,color .15s,border-color .15s}
+.portal-tab.active{background:#26434d;border-color:#355965;box-shadow:inset 3px 0 #21b5c1}
+.portal-welcome{background:linear-gradient(112deg,#173d54,#17647a 62%,#078b8d);box-shadow:0 12px 28px rgba(17,63,82,.11)}
+.portal-stat,.portal-quick,.portal-notice,.card{border-color:var(--tenant-line);box-shadow:0 4px 18px rgba(19,55,72,.045)}
+.portal-stat strong{font-variant-numeric:tabular-nums}
+.portal-quick{min-height:104px}
+.portal-quick:focus-visible,.portal-tab:focus-visible{outline:3px solid #48b7c8;outline-offset:2px}
+.card-head{background:#f3f8fa;color:var(--tenant-ink);border-bottom:1px solid var(--tenant-line)}
+.card-head h2{color:var(--tenant-ink)}
+.card-body{min-width:0}
+.usage-summary{border-color:var(--tenant-line);background:#f7f9fa}
+.table-wrap{max-width:100%;overscroll-behavior-inline:contain}
+table{font-variant-numeric:tabular-nums}
+#rentPayForm{gap:12px}
+#rentPayForm button{min-height:50px}
+@media(min-width:761px){
+ .portal-nav{width:252px}
+ .portal-tab{min-height:48px}
+ main{padding-top:30px}
+}
+@media(max-width:760px){
+ body{padding-bottom:calc(72px + env(safe-area-inset-bottom))}
+ .hero{z-index:35}
+ .portal-nav{position:fixed;top:auto;bottom:0;left:0;right:0;z-index:60;height:auto;padding:7px 6px calc(7px + env(safe-area-inset-bottom));background:rgba(255,255,255,.97);border-top:1px solid #dfe8ec;box-shadow:0 -6px 24px rgba(17,49,65,.08);backdrop-filter:blur(16px)}
+ .portal-nav-inner{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:2px;width:100%;max-width:none;margin:0;padding:0;overflow:visible}
+ .portal-tab{display:flex;flex-direction:column;justify-content:center;align-items:center;gap:4px;min-width:0;min-height:54px;padding:5px 2px;border:1px solid transparent;border-radius:10px;white-space:normal;text-align:center;font-size:.66rem;line-height:1.15}
+ .portal-tab .ico{width:20px;height:20px}
+ .portal-tab.active{box-shadow:none;background:#e8f5f5;border-color:#d5eaea;color:#087b83}
+ .portal-tab.active .ico{color:#087b83}
+ main{padding:14px 12px 30px}
+ .portal-overview,.col{min-width:0}
+ .portal-welcome{padding:20px 17px;border-radius:16px}
+ .portal-welcome h1{font-size:1.55rem}
+ .portal-overview-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}
+ .portal-stat{padding:13px 11px;grid-template-columns:30px minmax(0,1fr);gap:5px 8px}
+ .portal-stat strong{font-size:1.12rem;overflow-wrap:anywhere}
+ .portal-stat small{overflow-wrap:anywhere}
+ .portal-quick-grid{grid-template-columns:1fr;gap:9px}
+ .portal-quick{min-height:76px;padding:13px}
+ .card{border-radius:14px}
+ .card-head,.card-body{padding:16px}
+ .table-wrap{overflow-x:auto}
+ .table-wrap table{min-width:600px}
+ .agreement-body{max-height:55svh;padding:14px;font-size:.84rem}
+ #rentPayForm{grid-template-columns:1fr;padding:13px}
+ #rentPayForm button,#rentPayForm .msg{grid-column:auto}
+}
+@media(max-width:380px){
+ .portal-overview-grid{grid-template-columns:1fr}
+ .portal-stat{grid-template-columns:34px minmax(0,1fr)}
+ .portal-tab{font-size:.61rem}
+ .portal-tab .ico{width:18px;height:18px}
+}
+@media(prefers-reduced-motion:reduce){.portal-quick{transition:none}}
+</style>
 </head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
