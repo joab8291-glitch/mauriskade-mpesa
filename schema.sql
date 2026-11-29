@@ -182,9 +182,15 @@ CREATE TABLE IF NOT EXISTS public.rent_allocations (
 CREATE TABLE IF NOT EXISTS public.tenancy_agreements (
  id uuid PRIMARY KEY DEFAULT gen_random_uuid(), lease_id uuid NOT NULL REFERENCES public.rent_leases(id),
  version integer NOT NULL DEFAULT 1, title text NOT NULL DEFAULT 'Tenancy Agreement',
- body text NOT NULL, status text NOT NULL DEFAULT 'draft' CHECK(status IN ('draft','issued','superseded')),
+ body text, storage_path text, file_mime text, file_name text, file_size integer,
+ status text NOT NULL DEFAULT 'draft' CHECK(status IN ('draft','issued','superseded')),
  issued_at timestamptz, created_at timestamptz NOT NULL DEFAULT now(), UNIQUE(lease_id,version)
 );
+ALTER TABLE public.tenancy_agreements ALTER COLUMN body DROP NOT NULL;
+ALTER TABLE public.tenancy_agreements ADD COLUMN IF NOT EXISTS storage_path text;
+ALTER TABLE public.tenancy_agreements ADD COLUMN IF NOT EXISTS file_mime text;
+ALTER TABLE public.tenancy_agreements ADD COLUMN IF NOT EXISTS file_name text;
+ALTER TABLE public.tenancy_agreements ADD COLUMN IF NOT EXISTS file_size integer;
 CREATE SEQUENCE IF NOT EXISTS public.rent_receipt_number_seq START WITH 1 INCREMENT BY 1;
 CREATE TABLE IF NOT EXISTS public.rent_receipts (
  id uuid PRIMARY KEY DEFAULT gen_random_uuid(), payment_id uuid NOT NULL UNIQUE REFERENCES public.rent_payments(id),
