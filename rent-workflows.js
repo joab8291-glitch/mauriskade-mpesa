@@ -169,7 +169,7 @@ async function applyApprovedAction(client, approval, approver) {
   if(amount>Number(due.outstanding||0))throw new Error('A rent waiver cannot exceed the tenancy’s currently due unpaid rent.');
   const reference='WAIVER-'+approval.id.replace(/-/g,'').slice(0,18).toUpperCase();
   const payment=(await client.query(`INSERT INTO rent_payments(lease_id,rent_account_ref,amount,method,status,transaction_time,external_reference,verified_by,verification_note,notes,raw_payload,approval_id)
-   VALUES($1,$2,$3,'credit_adjustment','confirmed',$7::date,$4,$5,$6,$6,jsonb_build_object('source','approved_rent_waiver','approvalId',$8::text),$8) RETURNING id`,
+   VALUES($1,$2,$3,'credit_adjustment','confirmed',$7::date,$4,$5,$6,$6,jsonb_build_object('source','approved_rent_waiver','approvalId',$8::text),$8::uuid) RETURNING id`,
    [leaseId,lease.rent_account_ref,amount,reference,approver.id,p.note||approval.reason,today(),approval.id])).rows[0];
   await client.query('INSERT INTO rent_waivers(lease_id,payment_id,approval_id,amount,note,created_by) VALUES($1,$2,$3,$4,$5,$6)',
    [leaseId,payment.id,approval.id,amount,p.note||approval.reason,approver.id]);
