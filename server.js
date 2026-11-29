@@ -899,7 +899,7 @@ function staffRouteAllowed(role, method, path) {
  if(ownerOnly)return false;
  if(role==='manager')return true;
  if(role!=='finance')return false;
- const getAllowed=[/^\/rent\/(meters|properties|units|occupancy|leases|payments\/(all|unallocated|reports)|receipts|receipts\/[^/]+\/pdf|reports|reports\/export|reports\/ageing(\.csv)?|reports\/extended|deposits\/[^/]+|deposits\/refunds\/pending|approvals|settlements|settlements\/[^/]+\/statement(\.pdf)?|payment-plans|disputes|followups(\/assignees)?|notices|bank-imports|bank-imports\/[^/]+\/lines|credit-refunds|service-ledger\/[^/]+|terms|notifications\/(config|templates))$/];
+ const getAllowed=[/^\/rent\/(meters|properties|units|occupancy|leases|payments\/(all|unallocated|reports)|receipts|receipts\/[^/]+\/pdf|reports|reports\/export|reports\/ageing(\.csv)?|reports\/extended|deposits\/[^/]+|deposits\/refunds\/pending|approvals|settlements|settlements\/[^/]+\/statement(\.pdf)?|payment-plans|disputes|followups(\/assignees)?|bank-imports|bank-imports\/[^/]+\/lines|credit-refunds|service-ledger\/[^/]+|terms|notifications\/(config|templates))$/];
  const postAllowed=[/^\/rent\/payments\/manual$/,/^\/rent\/payments\/[^/]+\/reconcile$/,/^\/rent\/deposits\/[^/]+\/receive$/,/^\/rent\/deposits\/refunds\/[^/]+\/mark-paid$/,/^\/rent\/approvals(\/[^/]+\/decide)?$/,/^\/rent\/bank-imports$/,/^\/rent\/bank-lines\/[^/]+\/(match|post)$/,/^\/rent\/payment-plans\/[^/]+\/installments\/[^/]+\/mark-paid$/,/^\/rent\/credit-refunds\/[^/]+\/mark-paid$/,/^\/rent\/settlements\/[^/]+$/,/^\/rent\/payment-plans\/[^/]+$/,/^\/rent\/disputes\/[^/]+$/,/^\/rent\/notices\/[^/]+(\/send)?$/,/^\/rent\/service-payments\/[^/]+$/];
  const patchAllowed=[/^\/rent\/payments\/reports\/[^/]+$/,/^\/rent\/disputes\/[^/]+$/,/^\/rent\/followups\/[^/]+$/,/^\/rent\/notifications\/templates\/[^/]+\/[^/]+$/];
  if(method==='GET')return getAllowed.some(re=>re.test(p));
@@ -991,6 +991,7 @@ app.put('/api/admin/staff/:id/property-assignments',requireOwnerStaffAdmin,wrap(
  const client=await pool.connect();
  try{await client.query('BEGIN');await client.query('DELETE FROM admin_staff_property_assignments WHERE staff_id=$1',[row.id]);for(const id of propertyIds)await client.query('INSERT INTO admin_staff_property_assignments(staff_id,property_id) VALUES($1,$2)',[row.id,id]);await client.query('COMMIT');}
  catch(e){await client.query('ROLLBACK').catch(()=>{});throw e;}finally{client.release();}
+ await pool.query("INSERT INTO admin_actions(action,detail,status,actor_id,actor_name,actor_role,actor_username,actor_source,entity_type,entity_id) VALUES('STAFF_PROPERTY_ASSIGNMENTS_UPDATED',$1,'DONE',$2,$3,$4,$5,$6,'staff',$7)",[JSON.stringify({staffId:row.id,propertyIds}),req.adminActor.id,req.adminActor.displayName,req.adminActor.role,req.adminActor.username,req.adminActor.source,String(row.id)]);
  res.json({ok:true,propertyIds});
 }));
 app.patch('/api/admin/staff/:id',requireOwnerStaffAdmin,wrap(async(req,res)=>{
