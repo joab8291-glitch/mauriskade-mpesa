@@ -26,7 +26,7 @@ async function fixture(env = {}) {
     patch: (p, ...h) => routes['PATCH ' + p] = h,
   };
   registerRentWorkflowRoutes({ app, pool, env });
-  async function call(method, url, body = {}, role = 'manager', id = 'manager-1', headers = {}) {
+  async function call(method, url, body = {}, role = 'manager', id = 'manager-1', headers = {}, assignedPropertyIds = []) {
     const [pathname, search=''] = url.split('?');
     const query = Object.fromEntries(new URLSearchParams(search));
     const found = Object.entries(routes).find(([key]) => {
@@ -37,7 +37,7 @@ async function fixture(env = {}) {
     assert.ok(found, `Route not registered: ${method} ${url}`);
     const pattern = found[0].split(' ')[1], actual = pathname.split('/'), params = {};
     pattern.split('/').forEach((part, i) => { if (part.startsWith(':')) params[part.slice(1)] = actual[i]; });
-    const req = { body, params, query, adminActor: { id, username: id, displayName: id, role, source: 'staff_session' }, get: name => headers[String(name).toLowerCase()] || '' };
+    const req = { body, params, query, adminActor: { id, username: id, displayName: id, role, source: 'staff_session', assignedPropertyIds }, get: name => headers[String(name).toLowerCase()] || '' };
     const res = {
       statusCode: 200, body: null, headers: {},
       status(n) { this.statusCode = n; return this; },
@@ -449,10 +449,10 @@ test('caretaker role can read occupancy and unit records but cannot edit units',
   try {
     const p = (await f.query("INSERT INTO properties(name) VALUES('Caretaker Property') RETURNING id", [])).rows[0];
     const u = (await f.query("INSERT INTO property_units(property_id,unit_label,status) VALUES($1,'C-01','available') RETURNING id", [p.id])).rows[0];
-    let r = await f.call('GET', '/api/admin/rent/occupancy', {}, 'caretaker', 'caretaker-1');
+    let r = await f.call('GET', '/api/admin/rent/occupancy', {}, 'caretaker', 'caretaker-1', {}, [p.id]);
     assert.equal(r.statusCode, 200);
     assert.equal(r.body.items[0].property_name, 'Caretaker Property');
-    r = await f.call('GET', '/api/admin/rent/units', {}, 'caretaker', 'caretaker-1');
+    r = await f.call('GET', '/api/admin/rent/units', {}, 'caretaker', 'caretaker-1', {}, [p.id]);
     assert.equal(r.statusCode, 200);
     assert.equal(r.body.items.length, 1);
     r = await f.call('PATCH', `/api/admin/rent/units/${u.id}`, { propertyId: p.id, unitLabel: 'C-01', status: 'unavailable' }, 'caretaker', 'caretaker-1');

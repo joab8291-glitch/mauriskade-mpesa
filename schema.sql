@@ -816,3 +816,12 @@ CREATE INDEX IF NOT EXISTS rent_payments_approval_id_idx ON public.rent_payments
 CREATE INDEX IF NOT EXISTS rent_reminder_jobs_lease_id_idx ON public.rent_reminder_jobs(lease_id);
 CREATE INDEX IF NOT EXISTS rent_settlements_lease_id_idx ON public.rent_settlements(lease_id);
 CREATE INDEX IF NOT EXISTS rent_service_allocations_charge_id_idx ON public.rent_service_allocations(charge_id);
+-- Caretaker data is limited to explicitly assigned active properties.
+CREATE TABLE IF NOT EXISTS public.admin_staff_property_assignments (
+ staff_id uuid NOT NULL REFERENCES public.admin_staff(id) ON DELETE CASCADE,
+ property_id uuid NOT NULL REFERENCES public.properties(id) ON DELETE CASCADE,
+ created_at timestamptz NOT NULL DEFAULT now(),
+ PRIMARY KEY (staff_id, property_id)
+);
+ALTER TABLE public.admin_staff_property_assignments ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON public.admin_staff_property_assignments FROM anon, authenticated;

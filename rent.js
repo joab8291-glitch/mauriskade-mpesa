@@ -371,8 +371,11 @@ function registerRentRoutes({app,pool,requireUser,requireReady,normPhone,darajaP
   res.setHeader('Content-Type','application/pdf');res.setHeader('Content-Disposition','inline; filename="'+p.receipt_number+'.pdf"');res.send(pdf);
  }));
  app.get(admin+'/leases',wrap(async(req,res)=>{
-  const sql=req.adminActor&&req.adminActor.role==='caretaker'?'SELECT l.id,l.meter_code,l.tenant_name,l.unit_label,l.start_date,l.end_date,l.status FROM rent_leases l LEFT JOIN meters m ON m.meter_code=l.meter_code ORDER BY l.created_at DESC':'SELECT l.*,COALESCE(l.tenant_phone,m.phone) AS phone FROM rent_leases l LEFT JOIN meters m ON m.meter_code=l.meter_code ORDER BY l.created_at DESC';
-  const items=(await pool.query(sql)).rows;res.json({ok:true,items});
+  const role=req.adminActor?.role||'owner';let sql,params=[];
+  if(role==='caretaker'){sql=`SELECT l.id,l.meter_code,l.tenant_name,l.unit_label,l.start_date,l.end_date,l.status FROM rent_leases l LEFT JOIN property_units u ON u.id=l.property_unit_id OR (l.property_unit_id IS NULL AND u.meter_code=l.meter_code) WHERE u.property_id=ANY($1::uuid[]) ORDER BY l.created_at DESC`;params=[req.adminActor.assignedPropertyIds||[]];}
+  else if(role==='finance')sql=`SELECT l.id,l.tenant_name,l.unit_label,l.rent_account_ref,l.rent_amount,l.billing_frequency,l.start_date,l.end_date,l.due_day,l.status FROM rent_leases l ORDER BY l.created_at DESC`;
+  else sql='SELECT l.*,COALESCE(l.tenant_phone,m.phone) AS phone FROM rent_leases l LEFT JOIN meters m ON m.meter_code=l.meter_code ORDER BY l.created_at DESC';
+  const items=(await pool.query(sql,params)).rows;res.json({ok:true,items});
  }));
  app.post(admin+'/leases',wrap(async(req,res)=>{
   const b=req.body||{},meter=String(b.meterCode||'').trim()||null,propertyUnitId=String(b.propertyUnitId||'').trim()||null,tenant=String(b.tenantName||'').trim(),unit=String(b.unitLabel||'').trim(),ref=String(b.rentAccountRef||'').trim().toUpperCase(),amount=Number(b.rentAmount),freq=String(b.billingFrequency||'monthly'),start=String(b.startDate||'').slice(0,10),end=b.endDate?String(b.endDate).slice(0,10):null,day=Number(b.dueDay||1),deposit=Number(b.securityDeposit||0),email=String(b.tenantEmail||'').trim().toLowerCase(),phoneInput=String(b.tenantPhone||'').trim();
