@@ -207,7 +207,7 @@ test('unit transfer preserves tenancy history and deposit transfer requires appr
   try {
     await f.query("INSERT INTO meters(meter_code,tenant_name,flat,phone) VALUES('OLD-UNIT','Moving Tenant','A1','254700000011'),('NEW-UNIT','Previous Tenant','A2','254700000012')");
     const property = (await f.query("INSERT INTO properties(name) VALUES('Transfer Property') RETURNING id", [])).rows[0];
-    await f.query("INSERT INTO property_units(property_id,meter_code,unit_label) VALUES($1,'OLD-UNIT','A1'),($1,'NEW-UNIT','A2')", [property.id]);
+    const destinationUnit=(await f.query("INSERT INTO property_units(property_id,meter_code,unit_label) VALUES($1,'OLD-UNIT','A1'),($1,'NEW-UNIT','A2') RETURNING id", [property.id])).rows[1];
     const l = (await f.query("INSERT INTO rent_leases(meter_code,tenant_name,unit_label,rent_account_ref,rent_amount,billing_frequency,start_date,due_day,security_deposit) VALUES('OLD-UNIT','Moving Tenant','A1','RENT-OLD01',5000,'monthly',current_date-interval '20 days',1,5000) RETURNING *", [])).rows[0];
     await f.query("INSERT INTO rent_deposit_transactions(lease_id,kind,amount,reference,note,created_by) VALUES($1,'received',5000,'DEP-OLD-UNIT','Verified security deposit','owner')", [l.id]);
     const moveIn = new Date(Date.now() + 3 * 3600000 + 86400000).toISOString().slice(0, 10);
@@ -215,7 +215,7 @@ test('unit transfer preserves tenancy history and deposit transfer requires appr
     const futureCharge=(await f.query("INSERT INTO rent_charges(lease_id,period_start,period_end,due_date,amount,charge_type) VALUES($1,$2::date,$3::date,$2::date,2000,'rent') RETURNING id",[l.id,moveIn,futureEnd])).rows[0];
     const advance=(await f.query("INSERT INTO rent_payments(lease_id,rent_account_ref,amount,method,status,transaction_time,external_reference,verified_by,verification_note) VALUES($1,$2,2000,'manual','confirmed',current_date,'ADVANCE-OLD-UNIT','finance','Verified advance rent') RETURNING id",[l.id,l.rent_account_ref])).rows[0];
     await f.query('INSERT INTO rent_allocations(payment_id,charge_id,amount) VALUES($1,$2,2000)',[advance.id,futureCharge.id]);
-    let r = await f.call('POST', `/api/admin/rent/leases/${l.id}/transfer`, { newMeterCode: 'NEW-UNIT', newUnitLabel: 'A2', newRentAccountRef: 'RENT-NEW01', rentAmount: 6000, billingFrequency: 'monthly', startDate: moveIn, dueDay: 1 }, 'manager', 'property-manager');
+    let r = await f.call('POST', `/api/admin/rent/leases/${l.id}/transfer`, { newPropertyUnitId: destinationUnit.id, newMeterCode: 'NEW-UNIT', newUnitLabel: 'A2', newRentAccountRef: 'RENT-NEW01', rentAmount: 6000, billingFrequency: 'monthly', startDate: moveIn, dueDay: 1 }, 'manager', 'property-manager');
     assert.equal(r.statusCode, 201);
     assert.ok(r.body.depositTransferApproval);
     assert.ok(r.body.creditTransferApproval);
@@ -372,11 +372,13 @@ test('same-unit renewal keeps the current tenant login active until the renewal 
   const f = await fixture();
   try {
     await f.query("INSERT INTO meters(meter_code,tenant_name,flat) VALUES('RENEW-1','Renewing Tenant','R-01')");
-    const l = (await f.query("INSERT INTO rent_leases(meter_code,tenant_name,unit_label,rent_account_ref,rent_amount,billing_frequency,start_date,due_day) VALUES('RENEW-1','Renewing Tenant','R-01','RENT-RENEW1',5000,'monthly',current_date-interval '30 days',1) RETURNING *", [])).rows[0];
+    const property=(await f.query("INSERT INTO properties(name) VALUES('Renewal Property') RETURNING id",[])).rows[0];
+    const destinationUnit=(await f.query("INSERT INTO property_units(property_id,meter_code,unit_label) VALUES($1,'RENEW-1','R-01') RETURNING id",[property.id])).rows[0];
+    const l = (await f.query("INSERT INTO rent_leases(meter_code,tenant_name,unit_label,rent_account_ref,rent_amount,billing_frequency,start_date,due_day,property_unit_id) VALUES('RENEW-1','Renewing Tenant','R-01','RENT-RENEW1',5000,'monthly',current_date-interval '30 days',1,$1) RETURNING *", [destinationUnit.id])).rows[0];
     const user = (await f.query("INSERT INTO users(meter_code,username,password_hash) VALUES('RENEW-1','renew.user','scrypt$dummy') RETURNING id", [])).rows[0];
     await f.query("INSERT INTO sessions(token_hash,user_id,expires_at) VALUES('renew-session',$1,now()+interval '1 day')", [user.id]);
     const moveIn = new Date(Date.now()+3*3600000+86400000).toISOString().slice(0,10);
-    const r = await f.call('POST', `/api/admin/rent/leases/${l.id}/transfer`, { newMeterCode: 'RENEW-1', newUnitLabel: 'R-01', newRentAccountRef: 'RENT-RENEW2', rentAmount: 5200, billingFrequency: 'monthly', startDate: moveIn, dueDay: 1 }, 'manager', 'renewal-manager');
+    const r = await f.call('POST', `/api/admin/rent/leases/${l.id}/transfer`, { newPropertyUnitId: destinationUnit.id, newMeterCode: 'RENEW-1', newUnitLabel: 'R-01', newRentAccountRef: 'RENT-RENEW2', rentAmount: 5200, billingFrequency: 'monthly', startDate: moveIn, dueDay: 1 }, 'manager', 'renewal-manager');
     assert.equal(r.statusCode, 201);
     assert.equal(r.body.previousDestinationLoginDisabled, false);
     assert.equal((await f.query('SELECT disabled FROM users WHERE id=$1',[user.id])).rows[0].disabled, false);
@@ -427,12 +429,14 @@ test('cross-unit transfer keeps outgoing access until move-out then scheduled wo
   const f = await fixture();
   try {
     await f.query("INSERT INTO meters(meter_code,tenant_name,flat) VALUES('MOVE-OLD','Moving Tenant','M-01'),('MOVE-NEW','Previous Occupant','M-02')");
-    const l = (await f.query("INSERT INTO rent_leases(meter_code,tenant_name,unit_label,rent_account_ref,rent_amount,billing_frequency,start_date,due_day) VALUES('MOVE-OLD','Moving Tenant','M-01','RENT-MOVE01',5000,'monthly',current_date-interval '20 days',1) RETURNING *", [])).rows[0];
+    const property=(await f.query("INSERT INTO properties(name) VALUES('Move Property') RETURNING id",[])).rows[0];
+    const destinationUnit=(await f.query("INSERT INTO property_units(property_id,meter_code,unit_label) VALUES($1,'MOVE-OLD','M-01'),($1,'MOVE-NEW','M-02') RETURNING id",[property.id])).rows[1];
+    const l = (await f.query("INSERT INTO rent_leases(meter_code,tenant_name,unit_label,rent_account_ref,rent_amount,billing_frequency,start_date,due_day,property_unit_id) VALUES('MOVE-OLD','Moving Tenant','M-01','RENT-MOVE01',5000,'monthly',current_date-interval '20 days',1,(SELECT id FROM property_units WHERE meter_code='MOVE-OLD')) RETURNING *", [])).rows[0];
     const oldUser=(await f.query("INSERT INTO users(meter_code,username,password_hash) VALUES('MOVE-OLD','old.tenant','scrypt$dummy') RETURNING id",[])).rows[0];
     const newUser=(await f.query("INSERT INTO users(meter_code,username,password_hash) VALUES('MOVE-NEW','new.previous','scrypt$dummy') RETURNING id",[])).rows[0];
     await f.query("INSERT INTO sessions(token_hash,user_id,expires_at) VALUES('move-old-session',$1,now()+interval '1 day'),('move-new-session',$2,now()+interval '1 day')",[oldUser.id,newUser.id]);
     const moveIn=new Date(Date.now()+3*3600000+3*86400000).toISOString().slice(0,10);
-    const r=await f.call('POST',`/api/admin/rent/leases/${l.id}/transfer`,{newMeterCode:'MOVE-NEW',newUnitLabel:'M-02',newRentAccountRef:'RENT-MOVE02',rentAmount:5200,billingFrequency:'monthly',startDate:moveIn,dueDay:1},'manager','move-manager');
+    const r=await f.call('POST',`/api/admin/rent/leases/${l.id}/transfer`,{newPropertyUnitId:destinationUnit.id,newMeterCode:'MOVE-NEW',newUnitLabel:'M-02',newRentAccountRef:'RENT-MOVE02',rentAmount:5200,billingFrequency:'monthly',startDate:moveIn,dueDay:1},'manager','move-manager');
     assert.equal(r.statusCode,201);
     assert.equal((await f.query('SELECT disabled FROM users WHERE id=$1',[oldUser.id])).rows[0].disabled,false);
     assert.equal((await f.query('SELECT disabled FROM users WHERE id=$1',[newUser.id])).rows[0].disabled,true);
@@ -441,6 +445,27 @@ test('cross-unit transfer keeps outgoing access until move-out then scheduled wo
     await runRentAutomation(f.pool,{});
     assert.equal((await f.query('SELECT disabled FROM users WHERE id=$1',[oldUser.id])).rows[0].disabled,true);
     assert.equal((await f.query('SELECT count(*)::int n FROM sessions WHERE user_id=$1',[oldUser.id])).rows[0].n,0);
+  } finally { await f.close(); }
+});
+
+test('rent-only tenancy transfer creates a valid customer login without a Hydro meter', async () => {
+  const f = await fixture();
+  try {
+    const property=(await f.query("INSERT INTO properties(name) VALUES('Rent Only Transfer Property') RETURNING id",[])).rows[0];
+    const oldUnit=(await f.query("INSERT INTO property_units(property_id,unit_label,status) VALUES($1,'ROOM-OLD','available') RETURNING id",[property.id])).rows[0];
+    const newUnit=(await f.query("INSERT INTO property_units(property_id,unit_label,status) VALUES($1,'ROOM-NEW','available') RETURNING id",[property.id])).rows[0];
+    const old=(await f.query("INSERT INTO rent_leases(meter_code,tenant_name,unit_label,rent_account_ref,rent_amount,billing_frequency,start_date,due_day,property_unit_id) VALUES(NULL,'Rent Only Tenant','ROOM-OLD','RENT-OLDX',4000,'monthly',current_date-interval '30 days',1,$1) RETURNING *",[oldUnit.id])).rows[0];
+    const moveIn=new Date(Date.now()+3*3600000+86400000).toISOString().slice(0,10);
+    const r=await f.call('POST',`/api/admin/rent/leases/${old.id}/transfer`,{newPropertyUnitId:newUnit.id,newUnitLabel:'ROOM-NEW',newRentAccountRef:'RENT-NEWX',rentAmount:4500,billingFrequency:'monthly',startDate:moveIn,dueDay:1},'manager','rent-only-transfer-manager');
+    assert.equal(r.statusCode,201);
+    assert.equal(r.body.newLease.meter_code,null);
+    assert.equal(r.body.temporaryCredentials.username,'RENT-NEWX');
+    assert.ok(r.body.temporaryCredentials.password.length>=20);
+    const login=(await f.query("SELECT password_hash,must_change,disabled,rent_lease_id FROM users WHERE username='RENT-NEWX'",[])).rows[0];
+    assert.match(login.password_hash,/^scrypt\\$[^$]+\\$[^$]+$/);
+    assert.equal(login.must_change,true);
+    assert.equal(login.disabled,false);
+    assert.equal(login.rent_lease_id,r.body.newLease.id);
   } finally { await f.close(); }
 });
 
