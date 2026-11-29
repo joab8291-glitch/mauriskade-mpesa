@@ -11,6 +11,14 @@ for (const k of ['MPESA_ENV', 'MPESA_CONSUMER_KEY', 'MPESA_CONSUMER_SECRET', 'MP
   if (v === '') delete process.env[k]; else process.env[k] = v;
 }
 
+// The admin page trims whatever is typed into the key box, so a key saved in the hosting dashboard
+// with a trailing space, newline or wrapping quotes can never match. Normalise it the same way.
+if (process.env.ADMIN_KEY != null) {
+  let v = process.env.ADMIN_KEY.trim();
+  if (v.length >= 2 && ((v[0] === '"' && v[v.length - 1] === '"') || (v[0] === "'" && v[v.length - 1] === "'"))) v = v.slice(1, -1).trim();
+  if (v === '') delete process.env.ADMIN_KEY; else process.env.ADMIN_KEY = v;
+}
+
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
@@ -890,7 +898,11 @@ function adminAuth(req, res, next) {
     return next();
   }
   const bearer = String(req.get('authorization') || '').replace(/^Bearer\s+/i, '').trim();
-  if (!bearer || bearer.length < 32) return res.status(403).json({ ok: false, message: 'Sign in with an authorized staff account.' });
+  if (!bearer || bearer.length < 32) {
+    if (!ADMIN_KEY) return res.status(403).json({ ok: false, message: 'The owner access key is not configured on the server (ADMIN_KEY). Set it on the backend, or sign in with a staff account.' });
+    if (req.get('x-admin-key')) return res.status(403).json({ ok: false, message: 'Incorrect owner access key.' });
+    return res.status(403).json({ ok: false, message: 'Sign in with an authorized staff account.' });
+  }
   pool.query(`SELECT s.staff_id, a.username, a.display_name, a.role, a.must_change_password
                 FROM admin_staff_sessions s JOIN admin_staff a ON a.id=s.staff_id
                WHERE s.token_hash=$1 AND s.expires_at>now() AND a.active=true`, [sha256(bearer)])
