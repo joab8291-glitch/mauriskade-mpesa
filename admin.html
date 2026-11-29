@@ -532,6 +532,7 @@ input,select,textarea{min-width:0}
 .side-nav-list button[aria-selected=true],#tabs button[aria-selected=true],#rentShortcuts button[aria-current=page]{background:linear-gradient(100deg,rgba(19,158,208,.25),rgba(19,158,208,.10));border-color:rgba(92,205,216,.24);color:#fff}
 .side-nav-list button[aria-selected=true] .ico,#tabs button[aria-selected=true] .ico,#rentShortcuts button[aria-current=page] .ico{color:#75d8e7}
 .rent-shortcut-title{margin:13px 10px 6px;padding-top:10px;border-top:1px solid rgba(210,230,238,.10);color:#8fa8b3;font-size:.61rem;font-weight:850;letter-spacing:.12em}
+.rent-nav-section{margin:0 0 5px}.rent-nav-section[hidden]{display:none!important}.side-rent-group{gap:0}.side-rent-group>.side-nav-list{margin-bottom:2px}.side-rent-group .rent-shortcut-title{margin:8px 10px 4px;padding-top:7px}.rent-nav-section .side-nav-list{margin-bottom:2px}
 #rentShortcuts button{min-height:38px;padding:8px 11px;font-size:.79rem}
 .side-foot{flex:none;margin:10px 0 0;padding-top:12px;border-top:1px solid rgba(210,230,238,.13)}
 @media(max-width:900px){
@@ -650,30 +651,37 @@ input,select,textarea{min-width:0}
           <button role="tab" data-t="pricing" aria-selected="false"><svg class="ico" aria-hidden="true"><use href="#a-tag"/></svg><span>Water pricing</span></button>
         </nav>
       </section>
-      <section class="side-group side-rent-group"><div class="side-group-heading">PROPERTY & RENT</div>
+      <section class="side-group side-rent-group">
+        <div class="side-group-heading">PROPERTY & RENT</div>
         <nav class="side-nav-list" aria-label="Property and rent management">
           <button role="tab" data-t="rent" aria-selected="false"><svg class="ico" aria-hidden="true"><use href="#a-building"/></svg><span>Rent management</span></button>
         </nav>
-        <div class="rent-shortcut-title">TENANCY</div>
-        <nav id="rentShortcuts" aria-label="Tenancy management shortcuts">
-          <button type="button" data-t="rent" data-rent-page="create"><svg class="ico" aria-hidden="true"><use href="#a-receipt"/></svg><span>Create tenancy</span></button>
-          <button type="button" data-t="rent" data-rent-page="tenancies"><svg class="ico" aria-hidden="true"><use href="#a-list"/></svg><span>Tenancies & schedules</span></button>
-          <button type="button" data-t="rent" data-rent-page="agreements"><svg class="ico" aria-hidden="true"><use href="#a-receipt"/></svg><span>Tenancy agreements</span></button>
-        </nav>
-        <div class="rent-shortcut-title">FINANCE & REPORTING</div>
-        <nav class="side-nav-list" aria-label="Rent finance and reporting shortcuts">
-          <button type="button" data-t="rent" data-rent-page="reconcile"><svg class="ico" aria-hidden="true"><use href="#a-send"/></svg><span>Paybill reconciliation</span></button>
-          <button type="button" data-t="rent" data-rent-page="reports"><svg class="ico" aria-hidden="true"><use href="#a-chart"/></svg><span>Rent reports & receipts</span></button>
-          <button type="button" data-t="rent" data-rent-page="operations" data-ops-section="finance"><svg class="ico" aria-hidden="true"><use href="#a-coins"/></svg><span>Finance & approvals</span></button>
-        </nav>
-        <div class="rent-shortcut-title">PROPERTY OPERATIONS</div>
-        <nav class="side-nav-list" aria-label="Property operations shortcuts">
-          <button type="button" data-t="rent" data-rent-page="operations"><svg class="ico" aria-hidden="true"><use href="#a-building"/></svg><span>Property operations</span></button>
-          <button type="button" data-t="rent" data-rent-page="operations" data-ops-section="property"><svg class="ico" aria-hidden="true"><use href="#a-building"/></svg><span>Property setup & policy</span></button>
-          <button type="button" data-t="rent" data-rent-page="operations" data-ops-section="daily"><svg class="ico" aria-hidden="true"><use href="#a-alert"/></svg><span>Daily operations & communication</span></button>
-          <button type="button" data-t="rent" data-rent-page="notifications"><svg class="ico" aria-hidden="true"><use href="#a-alert"/></svg><span>Notifications & SMS</span></button>
-          <button type="button" data-t="rent" data-rent-page="staff"><svg class="ico" aria-hidden="true"><use href="#a-grid"/></svg><span>Staff access</span></button>
-        </nav>
+        <div class="rent-nav-section" data-rent-nav-section="tenancy">
+          <div class="rent-shortcut-title">TENANCY</div>
+          <nav id="rentShortcuts" aria-label="Tenancy management shortcuts">
+            <button type="button" data-t="rent" data-rent-page="create"><svg class="ico" aria-hidden="true"><use href="#a-receipt"/></svg><span>Create tenancy</span></button>
+            <button type="button" data-t="rent" data-rent-page="tenancies"><svg class="ico" aria-hidden="true"><use href="#a-list"/></svg><span>Tenancies & schedules</span></button>
+            <button type="button" data-t="rent" data-rent-page="agreements"><svg class="ico" aria-hidden="true"><use href="#a-receipt"/></svg><span>Tenancy agreements</span></button>
+          </nav>
+        </div>
+        <div class="rent-nav-section" data-rent-nav-section="finance">
+          <div class="rent-shortcut-title">FINANCE & REPORTING</div>
+          <nav class="side-nav-list" aria-label="Rent finance and reporting shortcuts">
+            <button type="button" data-t="rent" data-rent-page="reconcile"><svg class="ico" aria-hidden="true"><use href="#a-send"/></svg><span>Paybill reconciliation</span></button>
+            <button type="button" data-t="rent" data-rent-page="reports"><svg class="ico" aria-hidden="true"><use href="#a-chart"/></svg><span>Rent reports & receipts</span></button>
+            <button type="button" data-t="rent" data-rent-page="operations" data-ops-section="finance"><svg class="ico" aria-hidden="true"><use href="#a-coins"/></svg><span>Finance & approvals</span></button>
+          </nav>
+        </div>
+        <div class="rent-nav-section" data-rent-nav-section="operations">
+          <div class="rent-shortcut-title">PROPERTY OPERATIONS</div>
+          <nav class="side-nav-list" aria-label="Property operations shortcuts">
+            <button type="button" data-t="rent" data-rent-page="operations"><svg class="ico" aria-hidden="true"><use href="#a-building"/></svg><span>Property operations</span></button>
+            <button type="button" data-t="rent" data-rent-page="operations" data-ops-section="property"><svg class="ico" aria-hidden="true"><use href="#a-building"/></svg><span>Property setup & policy</span></button>
+            <button type="button" data-t="rent" data-rent-page="operations" data-ops-section="daily"><svg class="ico" aria-hidden="true"><use href="#a-alert"/></svg><span>Daily operations & communication</span></button>
+            <button type="button" data-t="rent" data-rent-page="notifications"><svg class="ico" aria-hidden="true"><use href="#a-alert"/></svg><span>Notifications & SMS</span></button>
+            <button type="button" data-t="rent" data-rent-page="staff"><svg class="ico" aria-hidden="true"><use href="#a-grid"/></svg><span>Staff access</span></button>
+          </nav>
+        </div>
       </section>
     </div>
     <div class="side-foot"><button class="secondary" id="logout">Disconnect</button></div>
@@ -883,7 +891,7 @@ async function api(path, opts={}) {
 const post=(p,b={})=>api(p,{method:'POST',body:JSON.stringify(b)});
 function showApp(on){$('#app').classList.toggle('hidden',!on);$('#authPanel').classList.toggle('hidden',on);}
 async function connect(){key=$('#adminKey').value.trim();staffToken='';isStaff=false;staffRole='';if(!key)return say('Enter the owner access key.',true);try{await loadSummary();showApp(true);$('#adminKey').value='';document.querySelectorAll('.side-nav-scroll button[role="tab"]').forEach(b=>b.hidden=false);document.querySelectorAll('.rent-feature-nav button').forEach(b=>b.hidden=false);syncRentShortcuts();tab('overview');loadOverview();await loadMeters(true);say('Connected.')}catch(e){key='';say(e.message,true)}}
-async function connectStaff(){const username=$('#staffUsername').value.trim(),password=$('#staffPassword').value;if(!username||!password)return say('Enter your staff username and password.',true);try{const r=await fetch('/api/admin/staff/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({username,password})}),j=await r.json();if(!r.ok||!j.ok)throw new Error(j.message||'Staff sign-in failed.');staffToken=j.token;staffRole=j.staff.role;isStaff=true;key='';$('#staffPassword').value='';if(j.staff.mustChangePassword){const next=prompt('Your temporary password must be changed. Enter a new password (at least 12 characters):');if(!next||next.length<12){await fetch('/api/admin/staff/logout',{method:'POST',headers:{Authorization:'Bearer '+staffToken}});staffToken='';throw new Error('A new password of at least 12 characters is required.');}const changed=await fetch('/api/admin/staff/change-password',{method:'POST',headers:{Authorization:'Bearer '+staffToken,'Content-Type':'application/json'},body:JSON.stringify({currentPassword:password,newPassword:next})});const cj=await changed.json();if(!changed.ok||!cj.ok)throw new Error(cj.message||'Could not update your password.');await fetch('/api/admin/staff/logout',{method:'POST',headers:{Authorization:'Bearer '+staffToken}});staffToken='';throw new Error('Password changed. Sign in again with your new password.');}showApp(true);document.querySelectorAll('.side-nav-scroll button[role="tab"]').forEach(b=>{b.hidden=b.dataset.t!=='rent';});const pages=staffRole==='caretaker'?['tenancies']:staffRole==='finance'?['tenancies','reconcile','reports','operations','notifications']:['create','tenancies','reconcile','agreements','reports','operations','notifications'];document.querySelectorAll('.rent-feature-nav button').forEach(b=>b.hidden=!pages.includes(b.dataset.rentPage)||b.dataset.rentPage==='staff');syncRentShortcuts();document.querySelectorAll('[data-rent-view]').forEach(e=>{if(staffRole==='caretaker')e.classList.toggle('hidden',e.dataset.rentView!=='tenancies');else if(staffRole==='finance')e.classList.toggle('hidden',!['tenancies','reconcile','reports','operations','notifications'].includes(e.dataset.rentView));});if(staffRole==='finance')document.querySelectorAll('#rent-operations [data-ops-section="property"],#rent-operations [data-ops-section="daily"]').forEach(e=>e.hidden=true);['openSmsTestSend','notificationTemplateApprove','termsSave'].forEach(id=>{const el=$('#'+id);if(el)el.hidden=true;});tab('rent');say('Signed in as '+j.staff.displayName+' ('+staffRole+').');}catch(e){if(staffToken)await fetch('/api/admin/staff/logout',{method:'POST',headers:{Authorization:'Bearer '+staffToken}}).catch(()=>{});staffToken='';say(e.message,true)}}
+async function connectStaff(){const username=$('#staffUsername').value.trim(),password=$('#staffPassword').value;if(!username||!password)return say('Enter your staff username and password.',true);try{const r=await fetch('/api/admin/staff/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({username,password})}),j=await r.json();if(!r.ok||!j.ok)throw new Error(j.message||'Staff sign-in failed.');staffToken=j.token;staffRole=j.staff.role;isStaff=true;key='';$('#staffPassword').value='';if(j.staff.mustChangePassword){const next=prompt('Your temporary password must be changed. Enter a new password (at least 12 characters):');if(!next||next.length<12){await fetch('/api/admin/staff/logout',{method:'POST',headers:{Authorization:'Bearer '+staffToken}});staffToken='';throw new Error('A new password of at least 12 characters is required.');}const changed=await fetch('/api/admin/staff/change-password',{method:'POST',headers:{Authorization:'Bearer '+staffToken,'Content-Type':'application/json'},body:JSON.stringify({currentPassword:password,newPassword:next})});const cj=await changed.json();if(!changed.ok||!cj.ok)throw new Error(cj.message||'Could not update your password.');await fetch('/api/admin/staff/logout',{method:'POST',headers:{Authorization:'Bearer '+staffToken}});staffToken='';throw new Error('Password changed. Sign in again with your new password.');}showApp(true);document.querySelectorAll('.side-nav-scroll button[role="tab"]').forEach(b=>{b.hidden=b.dataset.t!=='rent';});const pages=staffRole==='caretaker'?['tenancies']:staffRole==='finance'?['tenancies','reconcile','reports','operations']:['create','tenancies','reconcile','agreements','reports','operations','notifications'];document.querySelectorAll('.rent-feature-nav button').forEach(b=>b.hidden=!pages.includes(b.dataset.rentPage)||b.dataset.rentPage==='staff');syncRentShortcuts();document.querySelectorAll('[data-rent-view]').forEach(e=>{const view=e.dataset.rentView;const allowed=staffRole==='caretaker'?view==='tenancies':staffRole==='finance'?['tenancies','unmatched','reports','operations'].includes(view):true;e.classList.toggle('hidden',!allowed);});document.querySelectorAll('[data-rent-nav-section]').forEach(section=>{const kind=section.dataset.rentNavSection;section.hidden=staffRole==='caretaker'?kind!=='tenancy':staffRole==='finance'?kind==='operations':false;});if(staffRole==='finance'){document.querySelectorAll('#rent-operations [data-ops-section="property"],#rent-operations [data-ops-section="daily"]').forEach(e=>e.hidden=true);document.querySelectorAll('#rent-operations [data-owner-only],#rent-operations #openSmsTestSend').forEach(e=>e.hidden=true);}['openSmsTestSend','notificationTemplateApprove','termsSave'].forEach(id=>{const el=$('#'+id);if(el)el.hidden=true;});tab('rent');say('Signed in as '+j.staff.displayName+' ('+staffRole+').');}catch(e){if(staffToken)await fetch('/api/admin/staff/logout',{method:'POST',headers:{Authorization:'Bearer '+staffToken}}).catch(()=>{});staffToken='';say(e.message,true)}}
 
 async function loadRent(){
  const caretaker=isStaff&&staffRole==='caretaker';
@@ -943,7 +951,7 @@ $('#agreementIssue').addEventListener('click',async()=>{if(!agreementDraftId||ag
 $('#agreementFile').addEventListener('change',()=>{const f=$('#agreementFile').files[0];$('#agreementFilePreview').hidden=!f;$('#agreementFileName').textContent=f?f.name:'Choose a signed agreement';if(f)$('#agreementFilePreview').textContent=f.name+' · '+Math.ceil(f.size/1024)+' KB';});
 
 $('#connect').addEventListener('click',connect);$('#staffConnect').addEventListener('click',connectStaff);$('#adminKey').addEventListener('keydown',e=>{if(e.key==='Enter')connect()});$('#staffPassword').addEventListener('keydown',e=>{if(e.key==='Enter')connectStaff()});
-$('#logout').addEventListener('click',async()=>{if(staffToken)await fetch('/api/admin/staff/logout',{method:'POST',headers:{Authorization:'Bearer '+staffToken}}).catch(()=>{});key='';staffToken='';staffRole='';isStaff=false;S=null;T=null;document.querySelectorAll('.side-nav-scroll button[role="tab"]').forEach(b=>b.hidden=false);document.querySelectorAll('.rent-feature-nav button').forEach(b=>b.hidden=false);syncRentShortcuts();document.querySelectorAll('[data-rent-view]').forEach(e=>e.classList.remove('hidden'));showApp(false);$('#meters').textContent='';$('#reviews').textContent='Disconnected.';say('Disconnected.')});
+$('#logout').addEventListener('click',async()=>{if(staffToken)await fetch('/api/admin/staff/logout',{method:'POST',headers:{Authorization:'Bearer '+staffToken}}).catch(()=>{});key='';staffToken='';staffRole='';isStaff=false;S=null;T=null;document.querySelectorAll('.side-nav-scroll button[role="tab"]').forEach(b=>b.hidden=false);document.querySelectorAll('.rent-feature-nav button').forEach(b=>b.hidden=false);syncRentShortcuts();document.querySelectorAll('[data-rent-view]').forEach(e=>e.classList.remove('hidden'));document.querySelectorAll('[data-rent-nav-section]').forEach(e=>e.hidden=false);showApp(false);$('#meters').textContent='';$('#reviews').textContent='Disconnected.';say('Disconnected.')});
 async function loadSummary(){S=await api('/api/admin/summary');renderKpis()}
 $('#refresh').addEventListener('click',async()=>{try{await loadSummary();await Promise.all([loadOverview(),loadMeters(true)]);say('Dashboard refreshed.')}catch(e){say(e.message,true)}});
 $('#homeRefresh').addEventListener('click',()=>$('#refresh').click());
