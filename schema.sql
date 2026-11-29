@@ -287,7 +287,7 @@ CREATE TABLE IF NOT EXISTS public.property_units (
 ALTER TABLE public.rent_leases ADD COLUMN IF NOT EXISTS property_unit_id uuid REFERENCES public.property_units(id);
 -- Standalone rent units do not need a Hydro water meter.
 ALTER TABLE public.rent_leases ALTER COLUMN meter_code DROP NOT NULL;
-CREATE UNIQUE INDEX IF NOT EXISTS rent_leases_active_property_unit_uidx ON public.rent_leases(property_unit_id) WHERE status='active' AND property_unit_id IS NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS rent_leases_active_property_unit_uidx ON public.rent_leases(property_unit_id) WHERE status='active' AND property_unit_id IS NOT NULL AND end_date IS NULL;
 -- A customer login may belong to a legacy meter or one rent-only tenancy.
 ALTER TABLE public.users ALTER COLUMN meter_code DROP NOT NULL;
 ALTER TABLE public.users ADD COLUMN IF NOT EXISTS rent_lease_id uuid REFERENCES public.rent_leases(id) ON DELETE CASCADE;
