@@ -1,7 +1,7 @@
 'use strict';
 const crypto = require('crypto');
 const { sendOpenSms, smsParts } = require('./opensms');
-const BACKUP_TABLES=['meters','users','sessions','transactions','admin_actions','rent_settings','rent_backup_runs','rent_backup_tests','properties','property_units','admin_staff','admin_staff_sessions','rent_leases','rent_charges','rent_payments','rent_allocations','rent_receipts','rent_deposit_transactions','rent_approvals','rent_scheduled_changes','rent_settlements','rent_payment_reports','rent_bank_imports','rent_bank_statement_lines','rent_reminder_jobs','rent_followup_tasks','rent_payment_plans','rent_payment_plan_installments','rent_disputes','rent_communication_log','rent_formal_notices','rent_credit_refunds','rent_credit_transfers','rent_allocation_adjustments','tenancy_agreements'];
+const BACKUP_TABLES=['meters','users','sessions','transactions','admin_actions','rent_settings','rent_backup_runs','rent_backup_tests','properties','property_units','admin_staff','admin_staff_sessions','rent_leases','rent_charges','rent_payments','rent_allocations','rent_receipts','rent_deposit_transactions','rent_approvals','rent_scheduled_changes','rent_settlements','rent_payment_reports','rent_bank_imports','rent_bank_statement_lines','rent_reminder_jobs','rent_followup_tasks','rent_payment_plans','rent_payment_plan_installments','rent_disputes','rent_communication_log','rent_formal_notices','rent_credit_refunds','rent_credit_transfers','rent_waivers','rent_allocation_adjustments','tenancy_agreements'];
 function encryptBackup(data,secret){const plain=Buffer.from(JSON.stringify(data)),key=crypto.createHash('sha256').update(secret).digest(),iv=crypto.randomBytes(12),cipher=crypto.createCipheriv('aes-256-gcm',key,iv),encrypted=Buffer.concat([cipher.update(plain),cipher.final()]);return Buffer.concat([Buffer.from('MRBK1'),iv,cipher.getAuthTag(),encrypted]);}
 function decryptBackup(payload,secret){if(payload.length<33||payload.subarray(0,5).toString()!=='MRBK1')throw new Error('Backup file header is invalid.');const key=crypto.createHash('sha256').update(secret).digest(),iv=payload.subarray(5,17),tag=payload.subarray(17,33),cipher=crypto.createDecipheriv('aes-256-gcm',key,iv);cipher.setAuthTag(tag);return JSON.parse(Buffer.concat([cipher.update(payload.subarray(33)),cipher.final()]).toString('utf8'));}
 const sha256 = value => crypto.createHash('sha256').update(String(value)).digest('hex');
@@ -158,6 +158,25 @@ async function applyApprovedAction(client, approval, approver) {
    if(pay)await allocateRentPaymentInTransaction(client,pay.id);
   }
  }
+ if(approval.action_type==='rent_waiver'){
+  const amount=Number(p.amount);
+  if(!money(amount))throw new Error('Rent-waiver amount is invalid.');
+  const lease=(await client.query('SELECT id,rent_account_ref FROM rent_leases WHERE id=$1 AND status=\'active\' FOR UPDATE',[leaseId])).rows[0];
+  if(!lease)throw new Error('Only an active tenancy can receive a rent waiver.');
+  const due=(await client.query(`SELECT COALESCE(sum(c.amount-COALESCE(a.paid,0)),0)::int outstanding
+   FROM rent_charges c LEFT JOIN (SELECT charge_id,sum(amount) paid FROM rent_allocations WHERE reversed_at IS NULL GROUP BY charge_id) a ON a.charge_id=c.id
+   WHERE c.lease_id=$1 AND c.voided_at IS NULL AND c.due_date<=$2::date AND c.amount>COALESCE(a.paid,0)`,[leaseId,today()])).rows[0];
+  if(amount>Number(due.outstanding||0))throw new Error('A rent waiver cannot exceed the tenancy’s currently due unpaid rent.');
+  const reference='WAIVER-'+approval.id.replace(/-/g,'').slice(0,18).toUpperCase();
+  const payment=(await client.query(`INSERT INTO rent_payments(lease_id,rent_account_ref,amount,method,status,transaction_time,external_reference,verified_by,verification_note,notes,raw_payload,approval_id)
+   VALUES($1,$2,$3,'credit_adjustment','confirmed',$7::date,$4,$5,$6,$6,jsonb_build_object('source','approved_rent_waiver','approvalId',$8::text),$8::uuid) RETURNING id`,
+   [leaseId,lease.rent_account_ref,amount,reference,approver.id,p.note||approval.reason,today(),approval.id])).rows[0];
+  await client.query('INSERT INTO rent_waivers(lease_id,payment_id,approval_id,amount,note,created_by) VALUES($1,$2,$3,$4,$5,$6)',
+   [leaseId,payment.id,approval.id,amount,p.note||approval.reason,approver.id]);
+  await allocateRentPaymentInTransaction(client,payment.id);
+  const allocated=Number((await client.query('SELECT COALESCE(sum(amount),0)::int n FROM rent_allocations WHERE payment_id=$1 AND reversed_at IS NULL',[payment.id])).rows[0].n);
+  if(allocated!==amount)throw new Error('The approved waiver could not be fully allocated to due rent; the transaction was rolled back.');
+ }
  if(approval.action_type==='rent_writeoff'){
   const amount=Number(p.amount);if(!money(amount))throw new Error('Write-off amount is invalid.');
   const ref='WRITEOFF-'+approval.id.replace(/-/g,'').slice(0,16).toUpperCase();
@@ -255,9 +274,9 @@ function registerRentWorkflowRoutes({app,pool,env={}}){
  app.post(base+'/deposits/refunds/:id/mark-paid',finance,wrap(async(req,res)=>{const ref=String(req.body&&req.body.externalReference||'').trim(),note=String(req.body&&req.body.note||'').trim();if(ref.length<3||ref.length>100||!requireReason(note))return res.status(400).json({ok:false,message:'Enter the actual refund transaction reference and verification note.'});try{const row=(await pool.query("UPDATE rent_deposit_transactions SET status='paid',reference=$2,note=note||$3 WHERE id=$1 AND kind='refund' AND status='approved_pending' RETURNING *",[req.params.id,ref,note])).rows[0];if(!row)return res.status(409).json({ok:false,message:'Deposit refund is not awaiting payment or reference is already used.'});await audit(pool,req,'RENT_DEPOSIT_REFUND_PAID',{depositTransactionId:row.id,reference:ref,amount:row.amount});res.json({ok:true,transaction:row});}catch(e){if(e.code==='23505')return res.status(409).json({ok:false,message:'That bank/cash reference has already been used.'});throw e;}}));
  app.post(base+'/approvals',managerFinance,wrap(async(req,res)=>{
   const b=req.body||{},type=String(b.actionType||''),leaseId=String(b.leaseId||''),reason=String(b.reason||'').trim(),payload=b.payload||{};
-  const allowed=['deposit_refund','deposit_deduction','deposit_transfer','payment_reversal','rent_adjustment','opening_balance','rent_writeoff','formal_notice','payment_plan','rent_credit_refund','rent_credit_transfer'];
+  const allowed=['deposit_refund','deposit_deduction','deposit_transfer','payment_reversal','rent_adjustment','opening_balance','rent_writeoff','formal_notice','payment_plan', 'rent_credit_refund','rent_credit_transfer','rent_waiver'];
   if(!allowed.includes(type)||!requireReason(reason)||!leaseId)return res.status(400).json({ok:false,message:'Choose a supported action, tenancy and reason of at least five characters.'});
-  if(['deposit_refund','deposit_deduction','deposit_transfer','rent_adjustment','opening_balance','rent_writeoff','rent_credit_refund','rent_credit_transfer'].includes(type)&&!money(payload.amount))return res.status(400).json({ok:false,message:'Enter a valid positive amount.'});
+  if(['deposit_refund','deposit_deduction','deposit_transfer','rent_adjustment','opening_balance','rent_writeoff','rent_credit_refund','rent_credit_transfer','rent_waiver'].includes(type)&&!money(payload.amount))return res.status(400).json({ok:false,message:'Enter a valid positive amount.'});
   if(type==='deposit_refund'&&!requireReason(String(payload.note||'')))return res.status(400).json({ok:false,message:'A deposit refund requires a verification note. After approval, record the actual transfer reference to complete it.'});
   if(['rent_credit_refund','rent_credit_transfer'].includes(type)&&!requireReason(String(payload.note||'')))return res.status(400).json({ok:false,message:'A rent credit refund requires a reason and verification note.'});
   if(type==='payment_reversal'&&!payload.paymentId)return res.status(400).json({ok:false,message:'Select the confirmed payment to reverse.'});

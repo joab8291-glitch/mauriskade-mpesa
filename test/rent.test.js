@@ -84,5 +84,13 @@ test('official Mauriskade receipt matches the uploaded receipt fields and spells
  assert.ok(Buffer.isBuffer(pdf));
  assert.equal(pdf.subarray(0,8).toString(),'%PDF-1.4');
  const body=pdf.toString('latin1');
- for(const field of ['MAURISKADE APARTMENTS','PAYMENT RECEIPT','Received from:','House No.','Monthly Rent','Water bill/deposit','Rent deposit','Garbage fees','Security fees','Others','Total amount received in words:','One Thousand Five Hundred Kenya Shillings Only','Payment method:','Rental period:','Balance due','Landlord/Agent signature:','cash payments not accepted'])assert.ok(body.includes(field),'missing receipt field '+field);
+ assert.ok(body.includes('/MediaBox [0 0 432 288]'),'receipt should use the uploaded landscape template dimensions');
+ const hasTemplate=require('fs').existsSync(require('path').join(__dirname,'../assets/receipt-template.png'));
+ if(hasTemplate){
+  assert.ok(body.includes('/XObject << /Template 7 0 R >>'),'receipt should embed the uploaded form artwork');
+  assert.ok(body.includes('/Subtype /Image'),'receipt background should be an image XObject');
+  for(const field of ['MKA-2026-000001','Jane Tenant','A-01','QWERTY123','RENT-A01','One Thousand Five Hundred Kenya Shillings Only'])assert.ok(body.includes(field),'missing stamped receipt value '+field);
+ }else{
+  for(const field of ['MAURISKADE APARTMENTS','PAYMENT RECEIPT','Received from:','House No.','Monthly Rent','Water bill/deposit','Rent deposit','Garbage fees','Security fees','Others','Total amount received in words:','One Thousand Five Hundred Kenya Shillings Only','Payment method:','Rental period:','Balance due','Landlord/Agent signature:','cash payments not accepted'])assert.ok(body.includes(field),'missing receipt field '+field);
+ }
 });
