@@ -5,6 +5,7 @@ const path = require('node:path');
 const { PGlite } = require('@electric-sql/pglite');
 const { registerRentWorkflowRoutes, runRentAutomation, parseCsv, csvDate } = require('../rent-workflows');
 const { createReceipt, generateCharges } = require('../rent');
+const { staffRouteAllowed } = require('../staff-permissions');
 
 const schema = fs.readFileSync(path.join(__dirname, '..', 'schema.sql'), 'utf8');
 const today = () => new Date(Date.now() + 3 * 3600000).toISOString().slice(0, 10);
@@ -607,6 +608,14 @@ test('tenancy policy settings require complete owner-entered terms and are owner
   assert.ok(saved.body.settings.terms_approved_at);
   assert.equal(saved.body.settings.notice_period_months,1);
  }finally{await f.close();}
+});
+
+test('finance staff cannot edit notification templates or access SMS test controls', () => {
+ assert.equal(staffRouteAllowed('finance','PATCH','/rent/notifications/templates/before_due/sms'),false);
+ assert.equal(staffRouteAllowed('finance','POST','/rent/notifications/test'),false);
+ assert.equal(staffRouteAllowed('manager','PATCH','/rent/notifications/templates/before_due/sms'),true);
+ assert.equal(staffRouteAllowed('manager','POST','/rent/notifications/test'),false);
+ assert.equal(staffRouteAllowed('owner','POST','/rent/notifications/test'),false);
 });
 
 test('notification drafts are disabled until separately approved by the owner', async () => {
