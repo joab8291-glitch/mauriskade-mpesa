@@ -550,18 +550,18 @@ button,.btn{border-radius:10px}
       <button type="button" class="portal-quick" data-go-tab="rent" id="portalRentQuick" hidden><span><svg class="ico"><use href="#p-building"/></svg></span><b>Pay rent</b><small>Check your balance and rent schedule</small><i>→</i></button>
       <button type="button" class="portal-quick" data-go-tab="payments"><span><svg class="ico"><use href="#p-receipt"/></svg></span><b>Payment history</b><small>View and download available receipts</small><i>→</i></button>
     </div>
-    <div class="portal-notice"><svg class="ico"><use href="#p-file"/></svg><div><b>Keep rent and water payments separate</b><p>Use the correct Paybill account reference for each payment. Rent payments do not generate water tokens.</p></div></div>
+    <div class="portal-notice"><svg class="ico"><use href="#p-file"/></svg><div><b>Keep rent and water payments separate</b></div></div>
   </section>
-  <noscript><p class="msg err">This page needs JavaScript to run.</p></noscript>
+  <noscript></noscript>
 
   <div class="col">
-    <!-- Sign in -->
+    
     <section class="card" id="view-login" aria-labelledby="h-login" hidden>
       <div class="card-head login-card-head">
           <span class="login-emblem" aria-hidden="true"><svg class="ico"><use href="#i-drop"/></svg></span>
           <span class="login-kicker">SECURE TENANT PORTAL</span>
           <h2 id="h-login" tabindex="-1">Welcome back</h2>
-          <p>Sign in to manage your Mauriskade water and rent account.</p>
+          
         </div>
       <div class="card-body">
         <form id="loginForm" novalidate>
@@ -575,7 +575,7 @@ button,.btn{border-radius:10px}
               <input id="loginPass" type="password" autocomplete="current-password" placeholder="Enter your password">
               <button class="password-toggle" type="button" data-password-target="loginPass" aria-label="Show password" aria-pressed="false">Show</button>
             </div>
-            <p class="hint">Your password comes from <span class="bizName"></span>. If you don't have one, ask them.</p>
+            
           </div>
           <button class="btn" id="loginBtn" type="submit">Sign in</button>
           <p class="msg" id="loginMsg" role="alert"></p>
@@ -583,11 +583,11 @@ button,.btn{border-radius:10px}
       </div>
     </section>
 
-    <!-- Choose a new password -->
+    
     <section class="card" id="view-pw" aria-labelledby="h-pw" hidden>
       <div class="card-head pw-head"><h2 id="h-pw" tabindex="-1">Choose your own password</h2><button class="btn quiet pw-back" id="pwBack" type="button" hidden>Back</button></div>
       <div class="card-body">
-        <p>You are using a password you were given. Replace it before you continue.</p>
+        
         <form id="pwForm" novalidate>
           <div class="field">
             <label for="pwCur">Current password</label>
@@ -604,7 +604,7 @@ button,.btn{border-radius:10px}
       </div>
     </section>
 
-    <!-- Amount and phone -->
+    
     <section class="card" id="view-pay" aria-labelledby="h-pay" hidden>
       <div class="card-head"><h2 id="h-pay" tabindex="-1">Top Up Water Credit</h2></div>
       <div class="card-strip tariff-note">TARIFF RATE: KSh <b id="tariff">120</b> per m³</div>
@@ -644,7 +644,7 @@ button,.btn{border-radius:10px}
     <section class="card" id="view-rent" aria-labelledby="h-rent" hidden>
       <div class="card-head"><h2 id="h-rent">Your rent account</h2></div>
       <div class="card-body">
-        <p class="hint">Rent and water are separate accounts. A rent payment never creates a water token.</p>
+        
         <div class="notice" id="rentNoAccount" hidden><span id="rentNoAccountText"></span> <button type="button" class="link" id="retryRentLoad">Retry</button></div>
         <div id="rentAccountData">
         <div class="usage-summary"><div><span class="usage-label">Rent per period</span><strong id="rentPeriodAmount">—</strong></div><span class="usage-meter" id="rentFrequencyLabel"></span></div>
@@ -654,7 +654,7 @@ button,.btn{border-radius:10px}
         <form id="rentPayForm" novalidate>
           <div class="field"><label for="rentPayAmount">Amount to pay (KSh)</label><input id="rentPayAmount" type="number" min="1" step="1" required placeholder="Enter any amount"></div>
           <div class="field"><label for="rentPayPhone">M-Pesa phone number</label><input id="rentPayPhone" type="tel" inputmode="tel" required placeholder="0712 345 678"></div>
-          <p class="hint">You may pay partially or more than the rent due. Any extra amount is kept safely as rent credit and automatically applied when the next rent instalment becomes due.</p>
+          
           <button class="btn green" id="rentPayBtn" type="submit">Pay rent with M-Pesa</button><p class="msg" id="rentPayMsg" role="alert"></p>
         </form>
         <h3 style="margin-top:22px">Rent schedule</h3>
@@ -662,15 +662,15 @@ button,.btn{border-radius:10px}
         <h3 style="margin-top:22px">Rent payment history and receipts</h3>
         <div class="table-wrap"><table><thead><tr><th>Date</th><th>Amount</th><th>Status</th><th>M-Pesa receipt</th><th>Receipt</th></tr></thead><tbody id="rentPaymentRows"><tr><td colspan="5">Loading…</td></tr></tbody></table></div>
         <h3 style="margin-top:22px">Rent account statement</h3><div class="table-wrap"><table><thead><tr><th>Date</th><th>Description</th><th>Amount (KSh)</th><th>Allocated</th><th>Running balance</th></tr></thead><tbody id="rentStatementRows"><tr><td colspan="5">Loading…</td></tr></tbody></table></div>
-        <h3 style="margin-top:22px">Internet service account</h3><p class="hint">Internet service charges and payments are recorded separately from rent and water. Any transfer between your rent and internet credits requires property-office approval.</p><div class="stats" style="margin-bottom:12px"><div><span>Internet amount due</span><strong id="tenantInternetDue">KSh 0</strong></div><div><span>Internet credit</span><strong id="tenantInternetCredit">KSh 0</strong></div></div><div class="table-wrap"><table><thead><tr><th>Date</th><th>Description</th><th>Amount (KSh)</th><th>Running balance</th></tr></thead><tbody id="tenantInternetStatement"><tr><td colspan="4">Loading…</td></tr></tbody></table></div>
-        <h3 style="margin-top:22px">Report a missing rent payment</h3><p class="hint">Submit the M-Pesa transaction code if a confirmed payment is missing. This creates a review case; it does not post the payment automatically.</p><form id="rentMissingForm" class="form"><div class="field"><label for="rentMissingCode">M-Pesa transaction code</label><input id="rentMissingCode" maxlength="24" required placeholder="e.g. QABC123XYZ"></div><div class="field"><label for="rentMissingAmount">Amount (KSh, optional)</label><input id="rentMissingAmount" type="number" min="1" step="1"></div><div class="field"><label for="rentMissingDescription">Additional details (optional)</label><input id="rentMissingDescription" maxlength="500"></div><button type="submit" class="btn secondary">Submit payment report</button><p class="msg" id="rentMissingMsg" role="status"></p></form>
+        <h3 style="margin-top:22px">Internet service account</h3><div class="stats" style="margin-bottom:12px"><div><span>Internet amount due</span><strong id="tenantInternetDue">KSh 0</strong></div><div><span>Internet credit</span><strong id="tenantInternetCredit">KSh 0</strong></div></div><div class="table-wrap"><table><thead><tr><th>Date</th><th>Description</th><th>Amount (KSh)</th><th>Running balance</th></tr></thead><tbody id="tenantInternetStatement"><tr><td colspan="4">Loading…</td></tr></tbody></table></div>
+        <h3 style="margin-top:22px">Report a missing rent payment</h3><form id="rentMissingForm" class="form"><div class="field"><label for="rentMissingCode">M-Pesa transaction code</label><input id="rentMissingCode" maxlength="24" required placeholder="e.g. QABC123XYZ"></div><div class="field"><label for="rentMissingAmount">Amount (KSh, optional)</label><input id="rentMissingAmount" type="number" min="1" step="1"></div><div class="field"><label for="rentMissingDescription">Additional details (optional)</label><input id="rentMissingDescription" maxlength="500"></div><button type="submit" class="btn secondary">Submit payment report</button><p class="msg" id="rentMissingMsg" role="status"></p></form>
         </div>
       </div>
     </section>
   </div>
 
   <div class="col">
-    <!-- How it works (shown while choosing an amount) -->
+    
     <aside class="card" id="view-help" aria-labelledby="h-help" hidden>
       <div class="card-head plain"><h2 id="h-help">How top-up works</h2></div>
       <div class="card-body">
@@ -682,7 +682,7 @@ button,.btn{border-radius:10px}
       </div>
     </aside>
 
-    <!-- Waiting / problems -->
+    
     <section class="card" id="view-wait" aria-labelledby="h-wait" hidden>
       <div class="card-head plain" id="waitHead"><h2 id="h-wait" tabindex="-1"><span class="status-dot live" id="dot" aria-hidden="true"></span><span id="waitTitle"></span></h2></div>
       <div class="card-body">
@@ -690,11 +690,11 @@ button,.btn{border-radius:10px}
         <div class="actions" id="waitActions" hidden>
           <button class="btn" id="tryAgain" type="button">Try again</button>
         </div>
-        <p style="margin:1rem 0 0"><button class="link" id="backHome" type="button">Back to my meter</button></p>
+        
       </div>
     </section>
 
-    <!-- Token -->
+    
     <section class="card" id="view-token" aria-labelledby="h-token" hidden>
       <div class="card-head green"><h2 id="h-token" tabindex="-1">Token Ready</h2></div>
       <div class="card-body">
@@ -711,7 +711,7 @@ button,.btn{border-radius:10px}
           <span>Enter Token via Meter Keypad</span>
         </div>
         <dl class="facts" id="facts"></dl>
-        <p class="hint">If the meter rejects the token, don't pay again. Contact <span class="bizName"></span> with the M-Pesa receipt above.</p>
+        
         <div class="actions">
           <button class="btn quiet" id="buyMore" type="button">Buy more water</button>
         </div>
@@ -733,11 +733,11 @@ button,.btn{border-radius:10px}
     <h3>Water top-ups</h3><div class="table-wrap"><table><thead><tr><th>Date</th><th>Amount</th><th>Volume</th><th>M-Pesa receipt</th><th>Token</th><th>Receipt</th></tr></thead><tbody id="portalWaterHistory"><tr><td colspan="6">Loading…</td></tr></tbody></table></div>
     <section id="portalRentHistoryWrap" hidden><h3 style="margin-top:24px">Rent payments</h3><div class="table-wrap"><table><thead><tr><th>Date</th><th>Amount</th><th>Status</th><th>M-Pesa receipt</th><th>Receipt</th></tr></thead><tbody id="portalRentHistory"><tr><td colspan="5">Loading…</td></tr></tbody></table></div></section>
   </div></section>
-  <section class="card portal-extra wide" id="portal-agreement" hidden><div class="card-head"><h2>Tenancy agreement</h2></div><div class="card-body"><p class="notice" id="portalAgreementEmpty" hidden>No tenancy agreement has been uploaded to your account yet. Please contact the property office.</p><div class="agreement-meta" id="portalAgreementMeta"></div><div class="agreement-file-actions" id="portalAgreementFileActions" hidden><a class="btn" id="portalAgreementOpen" href="/api/me/rent/agreement/file" target="_blank" rel="noopener">View agreement</a><a class="btn secondary" id="portalAgreementDownload" href="/api/me/rent/agreement/file" download>Download copy</a></div><p class="hint">For a corrected or replacement copy, contact the property office.</p></div></section>
+  <section class="card portal-extra wide" id="portal-agreement" hidden><div class="card-head"><h2>Tenancy agreement</h2></div><div class="card-body"><p class="notice" id="portalAgreementEmpty" hidden>No tenancy agreement has been uploaded to your account yet. Please contact the property office.</p><div class="agreement-meta" id="portalAgreementMeta"></div><div class="agreement-file-actions" id="portalAgreementFileActions" hidden><a class="btn" id="portalAgreementOpen" href="/api/me/rent/agreement/file" target="_blank" rel="noopener">View agreement</a><a class="btn secondary" id="portalAgreementDownload" href="/api/me/rent/agreement/file" download>Download copy</a></div></div></section>
 </main>
 
 <footer class="site-foot">
-  <p><span class="bizName"></span> · Water credit by M-Pesa</p>
+  
   <nav aria-label="Legal"><a href="/privacy">Privacy</a><a href="/terms">Terms</a><a href="/copyright">Copyright</a></nav>
 </footer>
 
