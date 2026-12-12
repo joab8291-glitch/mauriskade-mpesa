@@ -554,7 +554,7 @@ test('tenancy creation inherits the registered unit meter when the form omits it
     const unit=(await f.query("INSERT INTO property_units(property_id,meter_code,unit_label) VALUES($1,'UNIT-METER-7','U-07') RETURNING id",[property.id])).rows[0];
     const r=await f.call('POST','/api/admin/rent/leases',{
       propertyUnitId:unit.id,tenantName:'New Tenant',unitLabel:'U-07',rentAccountRef:'RENT-UNIT07',
-      rentAmount:7000,billingFrequency:'monthly',startDate:today(),dueDay:1,tenantPhone:'07000000002'
+      rentAmount:7000,billingFrequency:'monthly',startDate:today(),dueDay:1,tenantPhone:'0700000002'
     },'manager','unit-meter-manager');
     assert.equal(r.statusCode,200,JSON.stringify(r.body));
     assert.equal(r.body.lease.meter_code,'UNIT-METER-7');
