@@ -762,3 +762,32 @@ test('finance retains finance permissions while caretaker remains assigned-prope
  assert.equal(staffRouteAllowed('caretaker','GET','/rent/payments/all'),false);
  assert.equal(staffRouteAllowed('caretaker','PATCH','/rent/units/unit-1'),false);
 });
+
+
+test('failed final-settlement approval creation rolls back lease end date and generated charges', async () => {
+  const f = await fixture();
+  try {
+    const l = await f.lease({ start: today() });
+    const connect = f.pool.connect;
+    f.pool.connect = async () => {
+      const client = await connect();
+      return {
+        query: async (sql, args) => {
+          if (sql.includes('INSERT INTO rent_approvals')) throw new Error('simulated approval insert failure');
+          return client.query(sql, args);
+        },
+        release: () => client.release()
+      };
+    };
+    const r = await f.call('POST', `/api/admin/rent/settlements/${l.id}`, { endDate: today() }, 'manager', 'settlement-maker');
+    assert.equal(r.statusCode, 500);
+    const lease = (await f.query('SELECT end_date,status FROM rent_leases WHERE id=$1', [l.id])).rows[0];
+    assert.equal(lease.end_date, null, 'failed preparation must not leave a move-out date behind');
+    assert.equal(lease.status, 'active');
+    assert.equal(Number((await f.query('SELECT count(*)::int n FROM rent_settlements WHERE lease_id=$1', [l.id])).rows[0].n), 0);
+    assert.equal(Number((await f.query('SELECT count(*)::int n FROM rent_charges WHERE lease_id=$1', [l.id])).rows[0].n), 0,
+      'charges generated during a failed preparation must roll back with the settlement');
+  } finally {
+    await f.close();
+  }
+});
