@@ -1,5 +1,9 @@
 # Mauriskade M-Pesa payment recovery
 
+## Production shortcode
+
+The Mauriskade production PayBill is **4028975**. The application must read it from the `MPESA_SHORTCODE` environment variable; do not hardcode a shortcode in individual payment or recovery modules. Confirm the Render production value before deployment.
+
 ## Durable STK payment references
 
 Every new water, rent-only, and combined rent/water STK intent now receives a random, uppercase alphanumeric payment reference before the Daraja request is sent. The reference is stored in the relevant ledger row(s) and sent as Daraja `AccountReference` (within the 12-character STK limit). It is returned to the tenant on accepted and ambiguous requests so it can be quoted during reconciliation.
