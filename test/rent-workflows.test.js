@@ -858,6 +858,15 @@ test('tenant and CSV rent statements reconcile reversed payments and rent-to-int
     assert.equal(csv.statusCode, 200, JSON.stringify(csv.body));
     assert.match(String(csv.body), /\"Opening balance KSh\",\"900\"/);
     assert.match(String(csv.body), /\"Closing balance KSh\",\"900\"/);
+    const periodCsv = await invoke('GET /api/admin/rent/reports/export', {
+      adminActor: { id: 'owner', role: 'owner', displayName: 'Owner' },
+      params: {}, query: { type: 'statements', leaseId: l.id, from: '2026-11-01', to: '2026-11-30' }
+    });
+    assert.equal(periodCsv.statusCode, 200, JSON.stringify(periodCsv.body));
+    assert.match(String(periodCsv.body), /Rent credit transferred to internet/);
+    assert.doesNotMatch(String(periodCsv.body), /Internet credit transferred to rent/,
+      'internet-to-rent is represented by its credit-adjustment payment, not a second rent-ledger entry');
+    assert.match(String(periodCsv.body), /\"Closing balance KSh\",\"900\"/);
   } finally {
     await f.close();
   }
