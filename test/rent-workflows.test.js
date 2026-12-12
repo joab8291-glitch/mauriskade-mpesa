@@ -946,7 +946,7 @@ test('future tenancy can be scheduled after the current lease ends but overlappi
       dueDay: 1, securityDeposit: 0
     });
     assert.equal(future.statusCode, 200, JSON.stringify(future.body));
-    assert.equal(future.body.lease.start_date, '2026-12-21');
+    assert.equal(String(future.body.lease.start_date).slice(0,10), '2026-12-21');
 
     const overlap = await create({
       meterCode: current.meter_code, propertyUnitId: unit.id, tenantName: 'Overlapping Tenant',
