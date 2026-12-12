@@ -266,7 +266,7 @@ button.danger{color:#a52f42;background:#fff1f2;border:1px solid #f0cdd2;box-shad
 .tabs:before{content:"MAURISKADE MANAGEMENT";display:block;padding:12px 10px 18px;color:#0b617d;font-size:.75rem;font-weight:850;letter-spacing:.14em}
 .tabs button{width:100%;min-height:46px;text-align:left;padding:11px 14px;color:#526f81;background:transparent;border:1px solid transparent;border-radius:11px;box-shadow:none}
 .tabs button:before{display:inline-block;width:23px;color:#07849b;font-weight:800}
-.tabs button[data-t="registry"]:before{content:"▦"}
+.tabs button[data-t="tenantAccounts"]:before{content:"▦"}
 .tabs button[data-t="devices"]:before{content:"◉"}
 .tabs button[data-t="pay"]:before{content:"↗"}
 .tabs button[data-t="mpesa"]:before{content:"▤"}
@@ -1254,7 +1254,7 @@ async function ovLoad(){
 }
 function loadOverview(){return Promise.allSettled([loadTrends(),loadStatus(),ovLoad(),loadRentReports()]).then(r=>{const bad=r.find(x=>x.status==='rejected'&&x.reason);if(bad)say(bad.reason.message,true)})}
 $('#ovAll').addEventListener('click',()=>{tab('mpesa');txLoad(true).catch(e=>say(e.message,true))});
-$('#globalSearch').addEventListener('keydown',e=>{if(e.key!=='Enter')return;$('#search').value=e.target.value.trim();tab('tenantAccounts');loadTenantAccounts().catch(x=>say(x.message,true))});
+$('#globalSearch').addEventListener('keydown',e=>{if(e.key!=='Enter')return;$('#tenantAccountSearch').value=e.target.value.trim();tab('tenantAccounts');loadTenantAccounts().catch(x=>say(x.message,true))});
 $('#monthLabel').textContent='This month: '+new Date().toLocaleDateString('en-KE',{month:'long',year:'numeric'});
 })();
 </script>
