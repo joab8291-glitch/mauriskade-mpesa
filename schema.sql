@@ -72,6 +72,7 @@ CREATE TABLE IF NOT EXISTS transactions (
 ALTER TABLE transactions ADD COLUMN IF NOT EXISTS water_volume numeric(12,2);
 ALTER TABLE transactions ADD COLUMN IF NOT EXISTS balance_after numeric(14,2);
 ALTER TABLE transactions ADD COLUMN IF NOT EXISTS hydro_recharge_no text;
+ALTER TABLE transactions ADD COLUMN IF NOT EXISTS paid_at timestamptz;
 
 CREATE INDEX IF NOT EXISTS idx_tx_status ON transactions (status);
 CREATE INDEX IF NOT EXISTS idx_tx_meter  ON transactions (meter_number, created_at DESC);
@@ -199,6 +200,43 @@ CREATE TABLE IF NOT EXISTS public.rent_receipts (
 );
 ALTER TABLE public.rent_receipts ADD COLUMN IF NOT EXISTS status text NOT NULL DEFAULT 'active' CHECK(status IN ('active','reversed'));
 ALTER TABLE public.rent_receipts ADD COLUMN IF NOT EXISTS paper_receipt_number text;
+
+-- One Daraja STK collection can settle a tenant's rent and water balances together.
+-- The parent row is the idempotency/reconciliation boundary; each service keeps its own ledger row.
+CREATE TABLE IF NOT EXISTS public.combined_payments (
+ id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+ lease_id uuid NOT NULL REFERENCES public.rent_leases(id),
+ rent_payment_id uuid UNIQUE REFERENCES public.rent_payments(id),
+ water_transaction_id uuid UNIQUE REFERENCES public.transactions(id),
+ meter_code text NOT NULL REFERENCES public.meters(meter_code),
+ phone text NOT NULL,
+ rent_amount integer NOT NULL CHECK(rent_amount>0),
+ water_amount integer NOT NULL CHECK(water_amount>0),
+ total_amount integer NOT NULL CHECK(total_amount=rent_amount+water_amount),
+ checkout_request_id text UNIQUE,
+ merchant_request_id text,
+ mpesa_receipt text UNIQUE,
+ status text NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','confirmed','failed','review')),
+ paid_at timestamptz,
+ failure_reason text,
+ raw_payload jsonb NOT NULL DEFAULT '{}'::jsonb,
+ created_at timestamptz NOT NULL DEFAULT now(),
+ updated_at timestamptz NOT NULL DEFAULT now()
+);
+ALTER TABLE public.rent_payments ADD COLUMN IF NOT EXISTS combined_payment_id uuid REFERENCES public.combined_payments(id);
+ALTER TABLE public.transactions ADD COLUMN IF NOT EXISTS combined_payment_id uuid REFERENCES public.combined_payments(id);
+ALTER TABLE public.combined_payments ADD COLUMN IF NOT EXISTS paid_at timestamptz;
+CREATE UNIQUE INDEX IF NOT EXISTS rent_payments_combined_uidx ON public.rent_payments(combined_payment_id) WHERE combined_payment_id IS NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS transactions_combined_uidx ON public.transactions(combined_payment_id) WHERE combined_payment_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS combined_payments_lease_idx ON public.combined_payments(lease_id,created_at DESC);
+CREATE INDEX IF NOT EXISTS combined_payments_status_idx ON public.combined_payments(status,created_at DESC);
+REVOKE ALL PRIVILEGES ON TABLE public.combined_payments FROM PUBLIC, anon, authenticated;
+ALTER TABLE public.combined_payments ENABLE ROW LEVEL SECURITY;
+DO $$ BEGIN
+ IF NOT EXISTS (SELECT 1 FROM pg_policies WHERE schemaname='public' AND tablename='combined_payments' AND policyname='deny_client_api_access') THEN
+  CREATE POLICY deny_client_api_access ON public.combined_payments AS RESTRICTIVE FOR ALL TO anon, authenticated USING(false) WITH CHECK(false);
+ END IF;
+END $$;
 DO $$
 DECLARE t text;
 BEGIN
@@ -291,6 +329,16 @@ CREATE UNIQUE INDEX IF NOT EXISTS rent_leases_active_property_unit_uidx ON publi
 -- A customer login may belong to a legacy meter or one rent-only tenancy.
 ALTER TABLE public.users ALTER COLUMN meter_code DROP NOT NULL;
 ALTER TABLE public.users ADD COLUMN IF NOT EXISTS rent_lease_id uuid REFERENCES public.rent_leases(id) ON DELETE CASCADE;
+-- Backfill only unambiguous active meter-to-lease relationships; do not infer across former tenancies.
+UPDATE public.users u SET rent_lease_id=l.id
+ FROM public.rent_leases l
+ WHERE u.rent_lease_id IS NULL AND u.meter_code=l.meter_code AND l.status='active'
+   AND l.start_date <= (now() AT TIME ZONE 'Africa/Nairobi')::date
+   AND (l.end_date IS NULL OR l.end_date >= (now() AT TIME ZONE 'Africa/Nairobi')::date)
+   AND (SELECT count(*) FROM public.rent_leases x WHERE x.meter_code=l.meter_code AND x.status='active'
+        AND x.start_date <= (now() AT TIME ZONE 'Africa/Nairobi')::date
+        AND (x.end_date IS NULL OR x.end_date >= (now() AT TIME ZONE 'Africa/Nairobi')::date))=1
+   AND NOT EXISTS(SELECT 1 FROM public.users other WHERE other.rent_lease_id=l.id AND other.id<>u.id);
 CREATE UNIQUE INDEX IF NOT EXISTS users_rent_lease_uidx ON public.users(rent_lease_id) WHERE rent_lease_id IS NOT NULL;
 DO $rent_identity$ BEGIN
  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname='users_customer_identity_check' AND conrelid='public.users'::regclass) THEN
