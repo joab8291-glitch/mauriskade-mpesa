@@ -1209,7 +1209,7 @@ function renderKpis(){
     kpi('Water issued this month',num(S.volumeMonth,2),'m³',num(S.topupsMonth)+' completed top-ups','',spark(d.map(x=>x.volume),'#0c6aa6'))+
     kpi('Collected this month','KSh '+fmt(S.revenueMonth),'','M-Pesa, tokens issued','',spark(d.map(x=>x.amount),'#1e9e52'))+
     kpi('Registered meters',fmt(S.meters),'',fmt(S.logins)+' with a login · '+fmt(S.withoutLogin)+' without',S.withoutLogin?'':'')+
-    kpi('Needs review',fmt(S.needsReview),S.needsReview?'open':'',(S.needsReview?'Open the Meter registry tab to resolve':'')+(S.needsReview&&S.amountMismatches?' · ':'')+(S.amountMismatches?fmt(S.amountMismatches)+' amount mismatch'+(S.amountMismatches>1?'es':'')+' flagged':'')||'All payments accounted for',review?'bad':'good');
+    kpi('Needs review',fmt(S.needsReview),S.needsReview?'open':'',(S.needsReview?'Open Tenant Accounts to resolve':'')+(S.needsReview&&S.amountMismatches?' · ':'')+(S.amountMismatches?fmt(S.amountMismatches)+' amount mismatch'+(S.amountMismatches>1?'es':'')+' flagged':'')||'All payments accounted for',review?'bad':'good');
   const rb=$('#reviewBadge');rb.textContent=S.needsReview;rb.classList.toggle('hidden',!S.needsReview);
 }
 
