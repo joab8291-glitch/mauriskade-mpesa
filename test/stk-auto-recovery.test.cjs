@@ -38,20 +38,20 @@ test('combined STK query success finalizes the requested split and issues water 
   assert.match(server, /UPDATE combined_payments SET status='confirmed'/);
   assert.match(server, /UPDATE rent_payments SET status='confirmed'/);
   assert.match(server, /UPDATE transactions SET status='PAID'/);
-  assert.match(server, /await rent\\.allocateRentPayment\\(pool, rentPaymentId\\)/);
-  assert.match(server, /await issueToken\\(waterId, true\\)/);
+  assert.ok(server.includes('await rent.allocateRentPayment(pool, rentPaymentId)'));
+  assert.ok(server.includes('await issueToken(waterId, true)'));
 });
 
 test('a combined callback without amount metadata can be adopted only for one recent request from that phone', () => {
-  assert.match(rent, /const phone=String\\(items\\.PhoneNumber\\),amount=Number\\.isSafeInteger/);
-  assert.match(rent, /created_at>now\\(\\)-interval '15 minutes'/);
-  assert.match(rent, /candidates\\.length!==1/);
-  assert.match(rent, /amount===null\\|\\|Number\\(locked\\.total_amount\\)===amount/);
+  assert.ok(rent.includes('const phone=String(items.PhoneNumber),amount=Number.isSafeInteger'));
+  assert.ok(rent.includes("created_at>now()-interval '15 minutes'"));
+  assert.ok(rent.includes('candidates.length!==1'));
+  assert.ok(rent.includes('amount===null||Number(locked.total_amount)===amount'));
 });
 
 test('a late amount-bearing callback enriches a query-confirmed combined payment receipt exactly once', () => {
-  assert.match(rent, /queryConfirmedAwaitingReceipt/);
-  assert.match(rent, /UPDATE combined_payments SET mpesa_receipt=\\$2/);
-  assert.match(rent, /UPDATE rent_payments SET mpesa_receipt=\\$2/);
-  assert.match(rent, /UPDATE transactions SET mpesa_receipt=\\$2/);
+  assert.ok(rent.includes('queryConfirmedAwaitingReceipt'));
+  assert.ok(rent.includes('UPDATE combined_payments SET mpesa_receipt=$2'));
+  assert.ok(rent.includes('UPDATE rent_payments SET mpesa_receipt=$2'));
+  assert.ok(rent.includes('UPDATE transactions SET mpesa_receipt=$2'));
 });
