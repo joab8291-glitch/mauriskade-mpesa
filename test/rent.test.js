@@ -149,7 +149,7 @@ test('rent-only STK callback sends a cross-ledger receipt collision to review wi
     if(sql.includes('SELECT * FROM combined_payments WHERE checkout_request_id=$1'))return {rows:[]};
     if(sql.includes('SELECT * FROM rent_payments WHERE checkout_request_id=$1'))return {rows:[payment]};
     if(sql.includes('SELECT 1 FROM rent_payments WHERE (mpesa_receipt'))return {rows:[{exists:1}],rowCount:1};
-    if(sql.includes('UPDATE rent_payments SET status=\\'review\\''))return {rows:[],rowCount:1};
+    if(sql.includes("UPDATE rent_payments SET status='review'"))return {rows:[],rowCount:1};
     if(sql.includes('INSERT INTO admin_actions'))return {rows:[],rowCount:1};
     throw new Error('Unexpected SQL: '+sql);
   }};
