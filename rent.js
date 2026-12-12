@@ -429,7 +429,7 @@ function registerRentRoutes({app,pool,requireUser,requireReady,normPhone,darajaP
    }
    await client.query('COMMIT');
   }catch(e){await client.query('ROLLBACK').catch(()=>{});throw e;}finally{client.release();}
-  await generateCharges(pool,l.id);await recordAdminAction(pool,req,'RENT_LEASE_CREATED',meter,{leaseId:l.id,tenant,unit,amount,frequency:freq,accountRef:ref,propertyUnitId:unitId,meterLinked:!!meter,rentOnlyLoginCreated:!!temporaryCredentials});res.json({ok:true,lease:l,previousLoginDisabled,temporaryCredentials});
+  await generateCharges(pool,l.id);await recordAdminAction(pool,req,'RENT_LEASE_CREATED',meter,{leaseId:l.id,tenant,unit,amount,frequency:freq,accountRef:ref,propertyUnitId:unitId,meterLinked:!!meter,customerLoginProvisioned:!!temporaryCredentials});res.json({ok:true,lease:l,previousLoginDisabled,temporaryCredentials});
  }));
  app.patch(admin+'/leases/:id',wrap(async(req,res)=>{
   const b=req.body||{},amount=Number(b.rentAmount),freq=String(b.billingFrequency||''),day=Number(b.dueDay||1),status=String(b.status||'active'),end=b.endDate?String(b.endDate).slice(0,10):null;
