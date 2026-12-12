@@ -1658,7 +1658,7 @@ async function worker() {
     const combinedStale = await pool.query(
       `SELECT id, checkout_request_id, rent_payment_id, water_transaction_id
          FROM combined_payments
-        WHERE status IN ('pending','review') AND checkout_request_id IS NOT NULL AND mpesa_receipt IS NULL
+        WHERE status IN ('pending','review') AND checkout_request_id IS NOT NULL
           AND (status='pending' OR failure_reason LIKE 'No amount-bearing M-Pesa callback%' OR failure_reason LIKE 'STK request outcome uncertain%')
           AND updated_at < now() - interval '90 seconds'
           AND created_at > now() - interval '24 hours'
@@ -1678,13 +1678,12 @@ async function worker() {
             await client.query('BEGIN');
             const locked = (await client.query('SELECT * FROM combined_payments WHERE id=$1 FOR UPDATE', [c.id])).rows[0];
             const recoverable = locked && ['pending','review'].includes(locked.status)
-              && !locked.mpesa_receipt
               && (locked.status === 'pending' || String(locked.failure_reason || '').startsWith('No amount-bearing M-Pesa callback') || String(locked.failure_reason || '').startsWith('STK request outcome uncertain'));
             if (recoverable) {
               leaseId = locked.lease_id; rentPaymentId = locked.rent_payment_id; waterId = locked.water_transaction_id;
-              await client.query("UPDATE combined_payments SET status='confirmed',paid_at=COALESCE(paid_at,now()),failure_reason='Safaricom STK query confirmed payment; receipt callback pending',raw_payload=$2,updated_at=now() WHERE id=$1 AND status IN ('pending','review') AND mpesa_receipt IS NULL", [c.id, JSON.stringify(q)]);
+              await client.query("UPDATE combined_payments SET status='confirmed',paid_at=COALESCE(paid_at,now()),failure_reason='Safaricom STK query confirmed payment; receipt callback pending',raw_payload=$2,updated_at=now() WHERE id=$1 AND status IN ('pending','review')", [c.id, JSON.stringify(q)]);
               await client.query("UPDATE rent_payments SET status='confirmed',transaction_time=COALESCE(transaction_time,now()),notes='Safaricom STK query confirmed payment; M-Pesa receipt callback pending',raw_payload=$2,updated_at=now() WHERE id=$1 AND status IN ('pending','review') AND mpesa_receipt IS NULL", [rentPaymentId, JSON.stringify(q)]);
-              await client.query("UPDATE transactions SET status='PAID',paid_at=COALESCE(paid_at,now()),result_desc='Safaricom STK query confirmed combined payment; receipt callback pending',last_error=NULL,updated_at=now() WHERE id=$1 AND status IN ('PENDING_PAYMENT','NEEDS_REVIEW') AND mpesa_receipt IS NULL", [waterId]);
+              await client.query("UPDATE transactions SET status='PAID',paid_at=COALESCE(paid_at,now()),result_desc='Safaricom STK query confirmed combined payment; receipt callback pending',last_error=NULL,updated_at=now() WHERE id=$1 AND status IN ('PENDING_PAYMENT','NEEDS_REVIEW')", [waterId]);
               finalized = true;
             }
             await client.query('COMMIT');
