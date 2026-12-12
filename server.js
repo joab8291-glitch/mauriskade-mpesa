@@ -1105,17 +1105,44 @@ app.post('/api/admin/meters/sync', wrap(async (_req, res) => {
 app.get('/api/admin/tenant-accounts', wrap(async (req, res) => {
   const q = String(req.query.q || '').trim();
   const { rows } = await pool.query(
-    `SELECT u.id,u.username,u.meter_code,u.rent_lease_id,u.disabled,u.must_change,u.last_login_at,
-            l.tenant_name AS lease_tenant,l.unit_label,l.rent_account_ref,l.status AS tenancy_status,
+    `SELECT COALESCE(u.id::text,'missing-'||l.id::text) AS id,u.id IS NOT NULL AS has_login,
+            l.id::text AS lease_id,u.username,u.disabled,u.must_change,u.last_login_at,
+            l.meter_code,l.tenant_name AS lease_tenant,l.unit_label,l.rent_account_ref,l.status AS tenancy_status,
             l.start_date,l.end_date,COALESCE(l.tenant_phone,m.phone) AS phone,
             m.tenant_name AS meter_tenant,m.flat,m.hydro_label
-       FROM users u
-       LEFT JOIN rent_leases l ON l.id=u.rent_lease_id
-       LEFT JOIN meters m ON m.meter_code=u.meter_code
-      WHERE ($1='' OR u.username ILIKE '%'||$1||'%' OR COALESCE(l.tenant_name,m.tenant_name,'') ILIKE '%'||$1||'%' OR COALESCE(l.unit_label,m.flat,'') ILIKE '%'||$1||'%' OR COALESCE(u.meter_code,'') ILIKE '%'||$1||'%')
-      ORDER BY COALESCE(l.tenant_name,m.tenant_name,u.username),u.username
+       FROM rent_leases l
+       LEFT JOIN users u ON u.rent_lease_id=l.id OR (l.meter_code IS NOT NULL AND u.meter_code=l.meter_code)
+       LEFT JOIN meters m ON m.meter_code=l.meter_code
+      WHERE ($1='' OR l.tenant_name ILIKE '%'||$1||'%' OR l.unit_label ILIKE '%'||$1||'%' OR l.rent_account_ref ILIKE '%'||$1||'%' OR COALESCE(l.meter_code,'') ILIKE '%'||$1||'%')
+      UNION ALL
+     SELECT u.id::text AS id,true AS has_login,NULL::text AS lease_id,u.username,u.disabled,u.must_change,u.last_login_at,
+            u.meter_code,NULL::text AS lease_tenant,NULL::text AS unit_label,NULL::text AS rent_account_ref,
+            NULL::text AS tenancy_status,NULL::date AS start_date,NULL::date AS end_date,
+            m.phone,m.tenant_name AS meter_tenant,m.flat,m.hydro_label
+       FROM users u LEFT JOIN meters m ON m.meter_code=u.meter_code
+       WHERE NOT EXISTS (SELECT 1 FROM rent_leases l WHERE l.id=u.rent_lease_id OR (u.meter_code IS NOT NULL AND l.meter_code=u.meter_code))
+         AND ($1='' OR u.username ILIKE '%'||$1||'%' OR COALESCE(m.tenant_name,'') ILIKE '%'||$1||'%' OR COALESCE(m.flat,'') ILIKE '%'||$1||'%' OR COALESCE(u.meter_code,'') ILIKE '%'||$1||'%')
+      ORDER BY lease_tenant NULLS LAST,username
       LIMIT 500`, [q]);
   res.json({ok:true,items:rows});
+}));
+
+app.post('/api/admin/tenant-accounts/leases/:leaseId/create', wrap(async (req,res) => {
+  const client=await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const l=(await client.query('SELECT * FROM rent_leases WHERE id=$1 FOR UPDATE',[req.params.leaseId])).rows[0];
+    if(!l){await client.query('ROLLBACK');return res.status(404).json({ok:false,message:'Tenancy not found.'});}
+    const existing=(await client.query('SELECT id FROM users WHERE rent_lease_id=$1 OR ($2::text IS NOT NULL AND meter_code=$2) FOR UPDATE',[l.id,l.meter_code])).rows[0];
+    if(existing){await client.query('ROLLBACK');return res.status(409).json({ok:false,message:'A customer login is already linked to this tenancy or meter. Refresh Tenant Accounts.'});}
+    const collision=(await client.query('SELECT id FROM users WHERE username=$1',[l.rent_account_ref])).rows[0];
+    if(collision){await client.query('ROLLBACK');return res.status(409).json({ok:false,message:'This rent reference is already used by another login. Resolve the duplicate before creating access.'});}
+    const password=genPassword();
+    const u=(await client.query('INSERT INTO users(meter_code,rent_lease_id,username,password_hash,must_change,disabled) VALUES($1,$2,$3,$4,true,false) RETURNING id,username',[l.meter_code,l.id,l.rent_account_ref,await hashPassword(password)])).rows[0];
+    await client.query('COMMIT');
+    res.json({ok:true,id:u.id,username:u.username,password});
+  } catch(e) {await client.query('ROLLBACK').catch(()=>{});throw e;}
+  finally {client.release();}
 }));
 
 app.post('/api/admin/tenant-accounts/:id/reset', wrap(async (req,res) => {
