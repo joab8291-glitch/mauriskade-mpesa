@@ -883,7 +883,7 @@ test('manager can requeue an insufficient-balance reminder after provider top-up
 
 test('rent admin inline JavaScript parses without syntax errors', () => {
   const html = fs.readFileSync(path.join(__dirname, '..', 'admin.html'), 'utf8');
-  const scripts = [...html.matchAll(/<script\\b[^>]*>([\\s\\S]*?)<\\/script>/gi)]
+  const scripts = [...html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/gi)]
     .map(match => match[1]).filter(source => source.trim());
   assert.ok(scripts.length > 0, 'admin page should contain its inline application script');
   scripts.forEach((source, index) => new vm.Script(source, { filename: 'admin.html:inline-script-' + index }));
