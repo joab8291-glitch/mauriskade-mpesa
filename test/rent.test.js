@@ -153,3 +153,46 @@ test('rent-only tenant identity and account reference cannot be edited without c
       'the previous tenant login and tenancy must remain unchanged');
   }
 });
+
+
+test('manual payment retry rejects a reused reference when the original payment was reversed', async () => {
+  const calls = [];
+  const lease = { id: 'lease-1', rent_account_ref: 'RENT-TEST1', meter_code: null };
+  const prior = { id: 'payment-old', lease_id: lease.id, amount: 1500, status: 'reversed' };
+  const pool = {
+    query: async (sql) => {
+      calls.push(sql);
+      if (sql.includes('SELECT * FROM rent_leases WHERE id=$1')) return { rows: [lease], rowCount: 1 };
+      if (sql.includes('SELECT id,lease_id,amount,status FROM rent_payments')) return { rows: [prior], rowCount: 1 };
+      throw new Error('Unexpected SQL: ' + sql);
+    }
+  };
+  const routes = {};
+  const app = {
+    get: (path, ...handlers) => { routes['GET ' + path] = handlers; },
+    post: (path, ...handlers) => { routes['POST ' + path] = handlers; },
+    patch: (path, ...handlers) => { routes['PATCH ' + path] = handlers; }
+  };
+  registerRentRoutes({
+    app, pool, requireUser: (_req, _res, next) => next(),
+    requireReady: (_req, _res, next) => next(), normPhone: () => null,
+    darajaPost: async () => ({}), payLimit: null, mpesaShortcode: '000000',
+    callbackBaseUrl: 'https://example.invalid', callbackSecret: 'test'
+  });
+  const handlers = routes['POST /api/admin/rent/payments/manual'];
+  assert.ok(handlers, 'manual rent payment route should be registered');
+  const req = {
+    body: { leaseId: lease.id, amount: 1500, reference: 'CASH-REUSED-001', note: 'Verified cash receipt against the office cashbook', paymentDate: new Date(Date.now() + 3 * 3600000).toISOString().slice(0, 10) },
+    adminActor: { id: 'finance-1', username: 'finance-1', displayName: 'Finance', role: 'finance', source: 'staff_session' }
+  };
+  const res = {
+    statusCode: 200, body: null,
+    status(code) { this.statusCode = code; return this; },
+    json(body) { this.body = body; return this; }
+  };
+  await handlers[0](req, res, () => {});
+  assert.equal(res.statusCode, 409);
+  assert.match(res.body.message, /already been used/i);
+  assert.equal(calls.some(sql => sql.includes('INSERT INTO rent_payments')), false,
+    'a reversed payment reference must not be treated as a successful retry');
+});
