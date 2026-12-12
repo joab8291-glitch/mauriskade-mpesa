@@ -379,9 +379,19 @@ function registerRentRoutes({app,pool,requireUser,requireReady,normPhone,darajaP
  }));
  app.post(admin+'/leases',wrap(async(req,res)=>{
   const b=req.body||{},meter=String(b.meterCode||'').trim()||null,propertyUnitId=String(b.propertyUnitId||'').trim()||null,tenant=String(b.tenantName||'').trim(),unit=String(b.unitLabel||'').trim(),ref=String(b.rentAccountRef||'').trim().toUpperCase(),amount=Number(b.rentAmount),freq=String(b.billingFrequency||'monthly'),start=String(b.startDate||'').slice(0,10),end=b.endDate?String(b.endDate).slice(0,10):null,day=Number(b.dueDay||1),deposit=Number(b.securityDeposit||0),email=String(b.tenantEmail||'').trim().toLowerCase(),phoneInput=String(b.tenantPhone||'').trim();
-  let phone=null;try{if(phoneInput)phone=normalizeKenyanMobile(phoneInput);}catch{return res.status(400).json({ok:false,message:'Enter a valid Kenyan tenant mobile number for SMS reminders.'});}
-  if((!meter&&!propertyUnitId)||!tenant||!unit||!validRentReference(ref)||!Number.isSafeInteger(amount)||amount<1||!FREQUENCIES[freq]||!/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(start)||(end&&(!/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(end)||end<start))||day<1||day>28||!Number.isSafeInteger(deposit)||deposit<0||deposit>10000000||(email&&!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)))return res.status(400).json({ok:false,message:'Complete all tenancy fields with valid values.'});
-  if(!validDate(start)||(end&&!validDate(end)))return res.status(400).json({ok:false,message:'Enter valid tenancy dates.'});
+  if(!propertyUnitId&&!meter)return res.status(400).json({ok:false,message:'Select a registered property unit or Hydro meter.'});
+  if(!tenant)return res.status(400).json({ok:false,message:'Enter the tenant full name.'});
+  if(!unit)return res.status(400).json({ok:false,message:'Enter the unit or flat number.'});
+  if(!validRentReference(ref))return res.status(400).json({ok:false,message:'Use a rent reference in the format RENT-ROOM1 (hyphen, no spaces).'});
+  if(!Number.isSafeInteger(amount)||amount<1)return res.status(400).json({ok:false,message:'Enter the rent as a whole amount greater than KSh 0.'});
+  if(!FREQUENCIES[freq])return res.status(400).json({ok:false,message:'Select a valid billing frequency.'});
+  if(!/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(start)||!validDate(start))return res.status(400).json({ok:false,message:'Enter a valid tenancy start date.'});
+  if(end&&(!/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(end)||!validDate(end)||end<start))return res.status(400).json({ok:false,message:'Tenancy end date must be valid and cannot be before the start date.'});
+  if(!Number.isInteger(day)||day<1||day>28)return res.status(400).json({ok:false,message:'Rent due day must be between 1 and 28.'});
+  if(!Number.isSafeInteger(deposit)||deposit<0||deposit>10000000)return res.status(400).json({ok:false,message:'Enter a valid security deposit (KSh 0 to 10,000,000).'});
+  if(!phoneInput)return res.status(400).json({ok:false,message:'Enter the tenant mobile number for SMS reminders.'});
+  let phone=null;try{phone=normalizeKenyanMobile(phoneInput);}catch{return res.status(400).json({ok:false,message:'Enter a valid Kenyan tenant mobile number for SMS reminders.'});}
+  if(email&&!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))return res.status(400).json({ok:false,message:'Enter a valid tenant email address.'});
   const client=await pool.connect();let l,previousLoginDisabled=false,temporaryCredentials=null,unitId=propertyUnitId;
   try{await client.query('BEGIN');
    const policy=(await client.query("SELECT notice_period_months,renewal_term_months,deposit_refund_days,deposit_policy_text,renewal_policy_text,terms_approved_at FROM rent_settings WHERE singleton=true")).rows[0]||{};
@@ -396,14 +406,30 @@ function registerRentRoutes({app,pool,requireUser,requireReady,normPhone,darajaP
    if(meter){await client.query("UPDATE rent_leases SET status='ended',updated_at=now() WHERE meter_code=$1 AND status='active' AND end_date<$2::date",[meter,todayNairobi()]);if((await client.query("SELECT 1 FROM rent_leases WHERE meter_code=$1 AND status='active' AND (end_date IS NULL OR end_date>=$2::date)",[meter,todayNairobi()])).rowCount){await client.query('ROLLBACK');return res.status(409).json({ok:false,message:'This unit already has an active tenancy. End the old tenancy before creating another.'});}}
    if(unitId){await client.query("UPDATE rent_leases SET status='ended',updated_at=now() WHERE property_unit_id=$1 AND status='active' AND end_date<$2::date",[unitId,todayNairobi()]);if((await client.query("SELECT 1 FROM rent_leases WHERE property_unit_id=$1 AND status='active' AND (end_date IS NULL OR end_date>=$2::date)",[unitId,todayNairobi()])).rowCount){await client.query('ROLLBACK');return res.status(409).json({ok:false,message:'This property unit already has an active tenancy. End or transfer the current tenancy first.'});}}
    if((await client.query('SELECT 1 FROM rent_leases WHERE rent_account_ref=$1',[ref])).rowCount){await client.query('ROLLBACK');return res.status(409).json({ok:false,message:'Rent account reference has already been used by a current or former tenancy. Use a new reference.'});}
-   if(meter){const previous=(await client.query('SELECT tenant_name FROM rent_leases WHERE meter_code=$1 ORDER BY created_at DESC LIMIT 1',[meter])).rows[0];if(previous){const revoked=(await client.query('UPDATE users SET disabled=true WHERE meter_code=$1 RETURNING id',[meter])).rows;if(revoked.length){previousLoginDisabled=true;await client.query('DELETE FROM sessions WHERE user_id=ANY($1::uuid[])',[revoked.map(x=>x.id)]);}}}
-   if(unitId){const oldUsers=(await client.query("UPDATE users SET disabled=true WHERE rent_lease_id IN (SELECT id FROM rent_leases WHERE property_unit_id=$1 AND status='ended') RETURNING id",[unitId])).rows;if(oldUsers.length){previousLoginDisabled=true;await client.query('DELETE FROM sessions WHERE user_id=ANY($1::uuid[])',[oldUsers.map(x=>x.id)]);}}
    if(meter)await client.query('UPDATE meters SET rent_account_ref=$2,tenant_name=$3,flat=$4,tenant_email=$5 WHERE meter_code=$1',[meter,ref,tenant,unit,email||null]);
    l=(await client.query(`INSERT INTO rent_leases(meter_code,tenant_name,unit_label,rent_account_ref,rent_amount,billing_frequency,start_date,end_date,due_day,agreement_terms,security_deposit,tenant_email,tenant_phone,property_unit_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) RETURNING *`,[meter,tenant,unit,ref,amount,freq,start,end,day,termsSnapshot,deposit,email||null,phone,unitId])).rows[0];
-   if(!meter){if((await client.query('SELECT 1 FROM users WHERE username=$1',[ref])).rowCount){await client.query('ROLLBACK');return res.status(409).json({ok:false,message:'That rent account reference is already used as a customer login username.'});}const password=tenantPassword();await client.query('INSERT INTO users(meter_code,rent_lease_id,username,password_hash,must_change,disabled) VALUES(NULL,$1,$2,$3,true,false)',[l.id,ref,tenantPasswordHash(password)]);temporaryCredentials={username:ref,password};}
+   if(meter){
+    const collision=(await client.query('SELECT id FROM users WHERE username=$1 AND meter_code IS DISTINCT FROM $2',[ref,meter])).rows[0];
+    if(collision){await client.query('ROLLBACK');return res.status(409).json({ok:false,message:'That rent reference is already assigned to another customer login. Use a unique reference.'});}
+    const existing=(await client.query('SELECT id FROM users WHERE meter_code=$1 FOR UPDATE',[meter])).rows[0];
+    const password=tenantPassword();
+    if(existing){
+     await client.query('DELETE FROM sessions WHERE user_id=$1',[existing.id]);
+     await client.query('UPDATE users SET rent_lease_id=$2,username=$3,password_hash=$4,must_change=true,disabled=false,failed_attempts=0,locked_until=NULL WHERE id=$1',[existing.id,l.id,ref,tenantPasswordHash(password)]);
+     previousLoginDisabled=true;
+    }else{
+     await client.query('INSERT INTO users(meter_code,rent_lease_id,username,password_hash,must_change,disabled) VALUES($1,$2,$3,$4,true,false)',[meter,l.id,ref,tenantPasswordHash(password)]);
+    }
+    temporaryCredentials={username:ref,password};
+   }else{
+    if((await client.query('SELECT 1 FROM users WHERE username=$1',[ref])).rowCount){await client.query('ROLLBACK');return res.status(409).json({ok:false,message:'That rent account reference is already used as a customer login username.'});}
+    const password=tenantPassword();
+    await client.query('INSERT INTO users(meter_code,rent_lease_id,username,password_hash,must_change,disabled) VALUES(NULL,$1,$2,$3,true,false)',[l.id,ref,tenantPasswordHash(password)]);
+    temporaryCredentials={username:ref,password};
+   }
    await client.query('COMMIT');
   }catch(e){await client.query('ROLLBACK').catch(()=>{});throw e;}finally{client.release();}
-  await generateCharges(pool,l.id);await recordAdminAction(pool,req,'RENT_LEASE_CREATED',meter,{leaseId:l.id,tenant,unit,amount,frequency:freq,accountRef:ref,propertyUnitId:unitId,meterLinked:!!meter,rentOnlyLoginCreated:!!temporaryCredentials});res.json({ok:true,lease:l,previousLoginDisabled,temporaryCredentials});
+  await generateCharges(pool,l.id);await recordAdminAction(pool,req,'RENT_LEASE_CREATED',meter,{leaseId:l.id,tenant,unit,amount,frequency:freq,accountRef:ref,propertyUnitId:unitId,meterLinked:!!meter,customerLoginProvisioned:!!temporaryCredentials});res.json({ok:true,lease:l,previousLoginDisabled,temporaryCredentials});
  }));
  app.patch(admin+'/leases/:id',wrap(async(req,res)=>{
   const b=req.body||{},amount=Number(b.rentAmount),freq=String(b.billingFrequency||''),day=Number(b.dueDay||1),status=String(b.status||'active'),end=b.endDate?String(b.endDate).slice(0,10):null;
