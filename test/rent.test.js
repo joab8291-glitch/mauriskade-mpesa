@@ -1,7 +1,7 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { validDate, validRentReference, addMonths, dueDate, generateCharges, allocateRentPayment, makeReceiptPdf, processRentC2B } = require('../rent');
+const { validDate, validRentReference, addMonths, dueDate, generateCharges, allocateRentPayment, makeReceiptPdf, processRentC2B, registerRentRoutes } = require('../rent');
 
 test('date validation rejects impossible calendar dates', () => {
   assert.equal(validDate('2026-02-28'), true);
@@ -93,4 +93,161 @@ test('official Mauriskade receipt matches the uploaded receipt fields and spells
  }else{
   for(const field of ['MAURISKADE APARTMENTS','PAYMENT RECEIPT','Received from:','House No.','Monthly Rent','Water bill/deposit','Rent deposit','Garbage fees','Security fees','Others','Total amount received in words:','One Thousand Five Hundred Kenya Shillings Only','Payment method:','Rental period:','Balance due','Landlord/Agent signature:','cash payments not accepted'])assert.ok(body.includes(field),'missing receipt field '+field);
  }
+});
+
+
+test('rent-only tenant identity and account reference cannot be edited without credential rotation', async () => {
+  for (const change of [{ tenantName: 'Incoming Tenant' }, { rentAccountRef: 'RENT-NEW1' }]) {
+    const statements = [];
+    const old = {
+      id: 'lease-1', meter_code: null, tenant_name: 'Existing Tenant', unit_label: 'A1',
+      rent_account_ref: 'RENT-OLD1', rent_amount: 5000, billing_frequency: 'monthly',
+      due_day: 1, status: 'active', end_date: null, security_deposit: 0,
+      tenant_email: null, tenant_phone: null, start_date: '2026-01-01', notice_date: null,
+      notice_end_date: null, agreement_terms: null
+    };
+    const client = {
+      query: async sql => {
+        statements.push(sql);
+        if (sql.includes('SELECT * FROM rent_leases WHERE id=$1 FOR UPDATE')) return { rows: [old], rowCount: 1 };
+        return { rows: [], rowCount: 0 };
+      },
+      release() {}
+    };
+    const pool = { connect: async () => client, query: async () => ({ rows: [], rowCount: 0 }) };
+    const routes = {};
+    const app = {
+      get: (path, ...handlers) => { routes['GET ' + path] = handlers; },
+      post: (path, ...handlers) => { routes['POST ' + path] = handlers; },
+      patch: (path, ...handlers) => { routes['PATCH ' + path] = handlers; }
+    };
+    registerRentRoutes({
+      app, pool, requireUser: (_req, _res, next) => next(),
+      requireReady: (_req, _res, next) => next(), normPhone: () => null,
+      darajaPost: async () => ({}), payLimit: null, mpesaShortcode: '000000',
+      callbackBaseUrl: 'https://example.invalid', callbackSecret: 'test'
+    });
+    const handlers = routes['PATCH /api/admin/rent/leases/:id'];
+    assert.ok(handlers, 'rent tenancy editor route should be registered');
+    const req = {
+      params: { id: old.id },
+      body: {
+        tenantName: change.tenantName || old.tenant_name,
+        unitLabel: old.unit_label,
+        rentAccountRef: change.rentAccountRef || old.rent_account_ref,
+        rentAmount: old.rent_amount, billingFrequency: old.billing_frequency,
+        dueDay: old.due_day, status: old.status, securityDeposit: 0
+      },
+      adminActor: { id: 'owner', username: 'owner', displayName: 'Owner', role: 'owner', source: 'legacy_key' }
+    };
+    const res = {
+      statusCode: 200, body: null,
+      status(code) { this.statusCode = code; return this; },
+      json(body) { this.body = body; return this; }
+    };
+    await handlers[0](req, res, () => {});
+    assert.equal(res.statusCode, 409);
+    assert.match(res.body.message, /new tenancy\/transfer/i);
+    assert.ok(statements.includes('ROLLBACK'));
+    assert.equal(statements.some(sql => /UPDATE users|UPDATE rent_leases/.test(sql)), false,
+      'the previous tenant login and tenancy must remain unchanged');
+  }
+});
+
+
+test('manual payment retry rejects a reused reference when the original payment was reversed', async () => {
+  const calls = [];
+  const lease = { id: 'lease-1', rent_account_ref: 'RENT-TEST1', meter_code: null };
+  const prior = { id: 'payment-old', lease_id: lease.id, amount: 1500, status: 'reversed' };
+  const pool = {
+    query: async (sql) => {
+      calls.push(sql);
+      if (sql.includes('SELECT * FROM rent_leases WHERE id=$1')) return { rows: [lease], rowCount: 1 };
+      if (sql.includes('SELECT id,lease_id,amount,status FROM rent_payments')) return { rows: [prior], rowCount: 1 };
+      throw new Error('Unexpected SQL: ' + sql);
+    }
+  };
+  const routes = {};
+  const app = {
+    get: (path, ...handlers) => { routes['GET ' + path] = handlers; },
+    post: (path, ...handlers) => { routes['POST ' + path] = handlers; },
+    patch: (path, ...handlers) => { routes['PATCH ' + path] = handlers; }
+  };
+  registerRentRoutes({
+    app, pool, requireUser: (_req, _res, next) => next(),
+    requireReady: (_req, _res, next) => next(), normPhone: () => null,
+    darajaPost: async () => ({}), payLimit: null, mpesaShortcode: '000000',
+    callbackBaseUrl: 'https://example.invalid', callbackSecret: 'test'
+  });
+  const handlers = routes['POST /api/admin/rent/payments/manual'];
+  assert.ok(handlers, 'manual rent payment route should be registered');
+  const req = {
+    body: { leaseId: lease.id, amount: 1500, reference: 'CASH-REUSED-001', note: 'Verified cash receipt against the office cashbook', paymentDate: new Date(Date.now() + 3 * 3600000).toISOString().slice(0, 10) },
+    adminActor: { id: 'finance-1', username: 'finance-1', displayName: 'Finance', role: 'finance', source: 'staff_session' }
+  };
+  const res = {
+    statusCode: 200, body: null,
+    status(code) { this.statusCode = code; return this; },
+    json(body) { this.body = body; return this; }
+  };
+  await handlers[0](req, res, () => {});
+  assert.equal(res.statusCode, 409);
+  assert.match(res.body.message, /already been used/i);
+  assert.equal(calls.some(sql => sql.includes('INSERT INTO rent_payments')), false,
+    'a reversed payment reference must not be treated as a successful retry');
+});
+
+
+test('rent-only tenancy cannot be reactivated over an occupied property unit', async () => {
+  const statements = [];
+  const old = {
+    id: 'lease-returning', meter_code: null, property_unit_id: 'unit-1',
+    tenant_name: 'Returning Tenant', unit_label: 'A1', rent_account_ref: 'RENT-RETURN1',
+    rent_amount: 5000, billing_frequency: 'monthly', due_day: 1, status: 'suspended',
+    end_date: null, security_deposit: 0, tenant_email: null, tenant_phone: null,
+    start_date: '2026-01-01', notice_date: null, notice_end_date: null, agreement_terms: null
+  };
+  const client = {
+    query: async (sql) => {
+      statements.push(sql);
+      if (sql.includes('SELECT * FROM rent_leases WHERE id=$1 FOR UPDATE')) return { rows: [old], rowCount: 1 };
+      if (sql.includes('SELECT notice_period_months FROM rent_settings')) return { rows: [{ notice_period_months: 1 }], rowCount: 1 };
+      if (sql.includes('WHERE property_unit_id=$2 AND status=\'active\'')) return { rows: [{ id: 'lease-current' }], rowCount: 1 };
+      return { rows: [], rowCount: 0 };
+    },
+    release() {}
+  };
+  const pool = { connect: async () => client, query: async () => ({ rows: [], rowCount: 0 }) };
+  const routes = {};
+  const app = {
+    get: (path, ...handlers) => { routes['GET ' + path] = handlers; },
+    post: (path, ...handlers) => { routes['POST ' + path] = handlers; },
+    patch: (path, ...handlers) => { routes['PATCH ' + path] = handlers; }
+  };
+  registerRentRoutes({
+    app, pool, requireUser: (_req, _res, next) => next(),
+    requireReady: (_req, _res, next) => next(), normPhone: () => null,
+    darajaPost: async () => ({}), payLimit: null, mpesaShortcode: '000000',
+    callbackBaseUrl: 'https://example.invalid', callbackSecret: 'test'
+  });
+  const handlers = routes['PATCH /api/admin/rent/leases/:id'];
+  const req = {
+    params: { id: old.id },
+    body: {
+      tenantName: old.tenant_name, unitLabel: old.unit_label, rentAccountRef: old.rent_account_ref,
+      rentAmount: old.rent_amount, billingFrequency: old.billing_frequency,
+      dueDay: old.due_day, status: 'active', securityDeposit: 0
+    },
+    adminActor: { id: 'owner', username: 'owner', displayName: 'Owner', role: 'owner', source: 'legacy_key' }
+  };
+  const res = {
+    statusCode: 200, body: null,
+    status(code) { this.statusCode = code; return this; },
+    json(body) { this.body = body; return this; }
+  };
+  await handlers[0](req, res, () => {});
+  assert.equal(res.statusCode, 409);
+  assert.match(res.body.message, /property unit.*active tenancy/i);
+  assert.ok(statements.includes('ROLLBACK'));
+  assert.equal(statements.some(sql => /UPDATE users|UPDATE rent_leases/.test(sql)), false);
 });

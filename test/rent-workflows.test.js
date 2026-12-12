@@ -2,9 +2,10 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const vm = require('node:vm');
 const { PGlite } = require('@electric-sql/pglite');
 const { registerRentWorkflowRoutes, runRentAutomation, parseCsv, csvDate } = require('../rent-workflows');
-const { createReceipt, generateCharges } = require('../rent');
+const { createReceipt, generateCharges, registerRentRoutes } = require('../rent');
 const { staffRouteAllowed } = require('../staff-permissions');
 
 const schema = fs.readFileSync(path.join(__dirname, '..', 'schema.sql'), 'utf8');
@@ -761,4 +762,177 @@ test('finance retains finance permissions while caretaker remains assigned-prope
  assert.equal(staffRouteAllowed('caretaker','GET','/rent/leases'),true);
  assert.equal(staffRouteAllowed('caretaker','GET','/rent/payments/all'),false);
  assert.equal(staffRouteAllowed('caretaker','PATCH','/rent/units/unit-1'),false);
+});
+
+
+test('failed final-settlement approval creation rolls back lease end date and generated charges', async () => {
+  const f = await fixture();
+  try {
+    const l = await f.lease({ start: today() });
+    const connect = f.pool.connect;
+    f.pool.connect = async () => {
+      const client = await connect();
+      return {
+        query: async (sql, args) => {
+          if (sql.includes('INSERT INTO rent_approvals')) throw new Error('simulated approval insert failure');
+          return client.query(sql, args);
+        },
+        release: () => client.release()
+      };
+    };
+    const r = await f.call('POST', `/api/admin/rent/settlements/${l.id}`, { endDate: today() }, 'manager', 'settlement-maker');
+    assert.equal(r.statusCode, 500);
+    const lease = (await f.query('SELECT end_date,status FROM rent_leases WHERE id=$1', [l.id])).rows[0];
+    assert.equal(lease.end_date, null, 'failed preparation must not leave a move-out date behind');
+    assert.equal(lease.status, 'active');
+    assert.equal(Number((await f.query('SELECT count(*)::int n FROM rent_settlements WHERE lease_id=$1', [l.id])).rows[0].n), 0);
+    assert.equal(Number((await f.query('SELECT count(*)::int n FROM rent_charges WHERE lease_id=$1', [l.id])).rows[0].n), 0,
+      'charges generated during a failed preparation must roll back with the settlement');
+  } finally {
+    await f.close();
+  }
+});
+
+
+test('tenant and CSV rent statements reconcile reversed payments and rent-to-internet transfers', async () => {
+  const f = await fixture();
+  try {
+    const l = await f.lease({ start: '2026-10-01' });
+    const charge = (await f.query(`INSERT INTO rent_charges(lease_id,period_start,period_end,due_date,amount,charge_type)
+      VALUES($1,'2026-11-01','2026-11-30','2026-11-01',1000,'rent') RETURNING id`, [l.id])).rows[0];
+    const payment = (await f.query(`INSERT INTO rent_payments(lease_id,rent_account_ref,amount,method,status,transaction_time,external_reference)
+      VALUES($1,$2,1000,'manual','reversed','2026-11-05','MANUAL-REVERSED-1') RETURNING id`, [l.id,l.rent_account_ref])).rows[0];
+    await f.query('INSERT INTO rent_allocations(payment_id,charge_id,amount,reversed_at) VALUES($1,$2,1000,now())', [payment.id,charge.id]);
+    const approval = (await f.query(`INSERT INTO rent_approvals(action_type,lease_id,reason,requested_by,requested_by_name,requested_by_role,status)
+      VALUES('rent_to_internet',$1,'Approved internet reallocation','manager-1','Manager','manager','approved') RETURNING id`, [l.id])).rows[0];
+    await f.query(`INSERT INTO rent_service_reallocations(lease_id,direction,amount,approval_id,note,created_by,created_at)
+      VALUES($1,'rent_to_internet',200,$2,'Approved transfer to internet','manager-1','2026-11-10T10:00:00Z')`, [l.id,approval.id]);
+    const reverseApproval = (await f.query(`INSERT INTO rent_approvals(action_type,lease_id,reason,requested_by,requested_by_name,requested_by_role,status)
+      VALUES('internet_to_rent',$1,'Approved internet credit transfer','manager-1','Manager','manager','approved') RETURNING id`, [l.id])).rows[0];
+    await f.query(`INSERT INTO rent_payments(lease_id,rent_account_ref,amount,method,status,transaction_time,external_reference)
+      VALUES($1,$2,300,'credit_adjustment','confirmed','2026-11-11','INTERNET-CREDIT-TEST')`, [l.id,l.rent_account_ref]);
+    await f.query(`INSERT INTO rent_service_reallocations(lease_id,direction,amount,approval_id,note,created_by,created_at)
+      VALUES($1,'internet_to_rent',300,$2,'Approved transfer back to rent','manager-1','2026-11-11T10:00:00Z')`, [l.id,reverseApproval.id]);
+
+    const routes = {};
+    const app = {
+      get: (path, ...handlers) => { routes['GET ' + path] = handlers; },
+      post: (path, ...handlers) => { routes['POST ' + path] = handlers; },
+      patch: (path, ...handlers) => { routes['PATCH ' + path] = handlers; }
+    };
+    registerRentRoutes({
+      app, pool: f.pool, requireUser: (_req, _res, next) => next(),
+      requireReady: (_req, _res, next) => next(), normPhone: () => null,
+      darajaPost: async () => ({}), payLimit: null, mpesaShortcode: '000000',
+      callbackBaseUrl: 'https://example.invalid', callbackSecret: 'test'
+    });
+    const invoke = async (key, req) => {
+      const handlers = routes[key];
+      assert.ok(handlers, 'expected route ' + key);
+      const res = {
+        statusCode: 200, body: null, headers: {},
+        status(code) { this.statusCode = code; return this; },
+        json(body) { this.body = body; return this; },
+        send(body) { this.body = body; return this; },
+        setHeader(name, value) { this.headers[name] = value; }
+      };
+      let index = 0;
+      const next = async () => { const handler = handlers[index++]; if (handler) await handler(req,res,next); };
+      await next();
+      return res;
+    };
+    const statement = await invoke('GET /api/me/rent/statement', {
+      user: { rent_lease_id: l.id, meter_code: null }, params: {}, query: {}
+    });
+    assert.equal(statement.statusCode, 200);
+    assert.equal(statement.body.balance, 900,
+      'reversed payment must net to zero and the rent-to-internet transfer must remain a rent debit');
+    assert.ok(statement.body.entries.some(x => String(x.description).includes('Payment reversal')));
+    assert.equal(statement.body.entries.some(x => String(x.description).includes('Internet credit transferred to rent')), false,
+      'the internet-to-rent payment credit must not be counted twice in the rent ledger');
+
+    const csv = await invoke('GET /api/admin/rent/reports/export', {
+      adminActor: { id: 'owner', role: 'owner', displayName: 'Owner' },
+      params: {}, query: { type: 'statements', leaseId: l.id, from: '2026-12-01', to: '2026-12-12' }
+    });
+    assert.equal(csv.statusCode, 200, JSON.stringify(csv.body));
+    assert.match(String(csv.body), /\"Opening balance KSh\",\"900\"/);
+    assert.match(String(csv.body), /\"Closing balance KSh\",\"900\"/);
+    const periodCsv = await invoke('GET /api/admin/rent/reports/export', {
+      adminActor: { id: 'owner', role: 'owner', displayName: 'Owner' },
+      params: {}, query: { type: 'statements', leaseId: l.id, from: '2026-11-01', to: '2026-11-30' }
+    });
+    assert.equal(periodCsv.statusCode, 200, JSON.stringify(periodCsv.body));
+    assert.match(String(periodCsv.body), /Rent credit transferred to internet/);
+    assert.doesNotMatch(String(periodCsv.body), /Internet credit transferred to rent/,
+      'internet-to-rent is represented by its credit-adjustment payment, not a second rent-ledger entry');
+    assert.match(String(periodCsv.body), /\"Closing balance KSh\",\"900\"/);
+  } finally {
+    await f.close();
+  }
+});
+
+
+test('manager can requeue an insufficient-balance reminder after provider top-up', async () => {
+  const f = await fixture();
+  try {
+    const l = await f.lease();
+    const charge = (await f.query(`INSERT INTO rent_charges(lease_id,period_start,period_end,due_date,amount,charge_type)
+      VALUES($1,$2,$2,$2,1000,'rent') RETURNING id`, [l.id,today()])).rows[0];
+    const failed = (await f.query(`INSERT INTO rent_reminder_jobs(lease_id,charge_id,reminder_type,channel,scheduled_for,status,attempts,last_error)
+      VALUES($1,$2,'overdue_3','sms',$3,'failed',4,'There is not enough balance available to send this message.') RETURNING id`, [l.id,charge.id,today()])).rows[0];
+    const r = await f.call('POST', `/api/admin/rent/reminders/${failed.id}/retry`, {}, 'manager', 'manager-1');
+    assert.equal(r.statusCode, 200);
+    assert.equal(r.body.item.status, 'queued');
+    assert.equal(r.body.item.attempts, 0);
+    assert.equal(r.body.item.last_error, null);
+
+    const blocked = (await f.query(`INSERT INTO rent_reminder_jobs(lease_id,charge_id,reminder_type,channel,scheduled_for,status,attempts,last_error)
+      VALUES($1,$2,'overdue_7','sms',$3,'failed',4,'Provider returned HTTP 503') RETURNING id`, [l.id,charge.id,today()])).rows[0];
+    const denied = await f.call('POST', `/api/admin/rent/reminders/${blocked.id}/retry`, {}, 'manager', 'manager-1');
+    assert.equal(denied.statusCode, 409);
+    assert.equal((await f.query('SELECT status,attempts FROM rent_reminder_jobs WHERE id=$1',[blocked.id])).rows[0].status,'failed');
+  } finally {
+    await f.close();
+  }
+});
+
+
+test('rent admin inline JavaScript parses without syntax errors', () => {
+  const html = fs.readFileSync(path.join(__dirname, '..', 'admin.html'), 'utf8');
+  const scripts = [...html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/gi)]
+    .map(match => match[1]).filter(source => source.trim());
+  assert.ok(scripts.length > 0, 'admin page should contain its inline application script');
+  scripts.forEach((source, index) => new vm.Script(source, { filename: 'admin.html:inline-script-' + index }));
+});
+
+
+test('an open rent dispute holds reminders until a manager resolves it', async () => {
+  const f = await fixture();
+  try {
+    const l = await f.lease({ start: '2026-01-01' });
+    await f.query("UPDATE rent_leases SET tenant_phone='+254700000001' WHERE id=$1", [l.id]);
+    await f.query(`INSERT INTO rent_charges(lease_id,period_start,period_end,due_date,amount,charge_type)
+      VALUES($1,'2026-12-01','2026-12-31','2026-12-09',5000,'rent')`, [l.id]);
+    const opened = await f.call('POST', `/api/admin/rent/disputes/${l.id}`, {
+      description: 'Tenant disputes the outstanding rent balance',
+      amount: 5000, followUpDate: today()
+    }, 'manager', 'manager-1');
+    assert.equal(opened.statusCode, 201);
+    await runRentAutomation(f.pool, {});
+    let job = (await f.query('SELECT status,last_error FROM rent_reminder_jobs WHERE lease_id=$1',[l.id])).rows[0];
+    assert.equal(job.status, 'held');
+    assert.equal(job.last_error, 'Balance disputed');
+
+    const resolved = await f.call('PATCH', `/api/admin/rent/disputes/${opened.body.dispute.id}`, {
+      status: 'resolved', staffNote: 'Reviewed the ledger and resolved the tenant dispute'
+    }, 'manager', 'manager-1');
+    assert.equal(resolved.statusCode, 200);
+    await runRentAutomation(f.pool, {});
+    job = (await f.query('SELECT status,last_error FROM rent_reminder_jobs WHERE lease_id=$1',[l.id])).rows[0];
+    assert.equal(job.status, 'blocked_config');
+    assert.match(job.last_error, /configure opensms/i);
+  } finally {
+    await f.close();
+  }
 });

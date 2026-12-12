@@ -31,6 +31,7 @@ function staffRouteAllowed(role, method, path) {
    /^\/rent\/leases\/[^/]+\/generate$/,
    /^\/rent\/leases\/[^/]+\/(transfer|scheduled-changes|notice-date)$/,
    /^\/rent\/approvals$/,
+   /^\/rent\/reminders\/[^/]+\/retry$/,
    /^\/rent\/settlements\/[^/]+$/,
    /^\/rent\/disputes\/[^/]+$/,
    /^\/rent\/payment-plans\/[^/]+$/,

@@ -263,6 +263,24 @@ function registerRentWorkflowRoutes({app,pool,env={}}){
 
  app.get(base+'/payments/all',managerFinance,wrap(async(req,res)=>{const items=(await pool.query(`SELECT p.id,p.lease_id,p.amount,p.method,p.status,p.mpesa_receipt,p.external_reference,p.transaction_time,p.created_at,l.tenant_name,l.unit_label,l.rent_account_ref,r.receipt_number,r.status receipt_status FROM rent_payments p LEFT JOIN rent_leases l ON l.id=p.lease_id LEFT JOIN rent_receipts r ON r.payment_id=p.id WHERE p.status IN ('confirmed','allocated','reversed') ORDER BY COALESCE(p.transaction_time,p.created_at) DESC LIMIT 500`)).rows;res.json({ok:true,items});}));
  app.get(base+'/reminders',managerFinance,wrap(async(_req,res)=>{const openSmsConfigured=!!(env.OPENSMS_API_TOKEN&&env.OPENSMS_SENDER_ID),webhookConfigured=!!env.RENT_NOTIFICATION_WEBHOOK_URL;res.json({ok:true,items:(await pool.query(`SELECT j.*,l.tenant_name,l.unit_label,l.rent_account_ref FROM rent_reminder_jobs j JOIN rent_leases l ON l.id=j.lease_id ORDER BY j.scheduled_for DESC,j.created_at DESC LIMIT 500`)).rows,configured:openSmsConfigured||webhookConfigured,openSmsConfigured,webhookConfigured,provider:openSmsConfigured?'OpenSMS':webhookConfigured?'Webhook':'Not configured'});}));
+ app.post(base+'/reminders/:id/retry',managerFinance,wrap(async(req,res)=>{
+  const client=await pool.connect();
+  try{
+   await client.query('BEGIN');
+   const job=(await client.query("SELECT id,status,channel,attempts,last_error FROM rent_reminder_jobs WHERE id=$1 FOR UPDATE",[req.params.id])).rows[0];
+   if(!job){await client.query('ROLLBACK');return res.status(404).json({ok:false,message:'Reminder job not found.'});}
+   if(job.status!=='failed'||job.channel!=='sms'||!(/not enough balance/i.test(String(job.last_error||'')))){
+    await client.query('ROLLBACK');
+    return res.status(409).json({ok:false,message:'Only failed SMS reminders blocked by an insufficient OpenSMS balance can be retried here. Confirm the provider balance has been topped up first.'});
+   }
+   const updated=(await client.query("UPDATE rent_reminder_jobs SET status='queued',attempts=0,last_error=NULL,updated_at=now() WHERE id=$1 RETURNING *",[job.id])).rows[0];
+   await audit(client,req,'RENT_REMINDER_REQUEUED',{reminderJobId:job.id,previousAttempts:job.attempts});
+   await client.query('COMMIT');
+   res.json({ok:true,item:updated,message:'Reminder queued for the next automation run.'});
+  }catch(e){await client.query('ROLLBACK').catch(()=>{});req.auditRecorded=false;throw e;}
+  finally{client.release();}
+ }));
+
  app.get(base+'/communications',managerFinance,wrap(async(_req,res)=>res.json({ok:true,items:(await pool.query(`SELECT c.*,l.tenant_name,l.unit_label FROM rent_communication_log c LEFT JOIN rent_leases l ON l.id=c.lease_id ORDER BY c.created_at DESC LIMIT 500`)).rows})));
  app.get(base+'/disputes',managerFinance,wrap(async(_req,res)=>res.json({ok:true,items:(await pool.query(`SELECT d.*,l.tenant_name,l.unit_label FROM rent_disputes d JOIN rent_leases l ON l.id=d.lease_id ORDER BY d.follow_up_date,d.created_at DESC LIMIT 300`)).rows})));
 
@@ -298,27 +316,58 @@ function registerRentWorkflowRoutes({app,pool,env={}}){
  }));
 
  app.post(base+'/settlements/:leaseId',managerFinance,wrap(async(req,res)=>{
-  const end=String(req.body&&req.body.endDate||'');if(!validDate(end)||end>today())return res.status(400).json({ok:false,message:'Enter the actual move-out date (today or earlier).'});
-  const lease=(await pool.query("SELECT * FROM rent_leases WHERE id=$1 AND status='active' FOR UPDATE",[req.params.leaseId])).rows[0];if(!lease)return res.status(404).json({ok:false,message:'Active tenancy not found.'});if(end< dateText(lease.start_date))return res.status(400).json({ok:false,message:'Move-out date cannot be before tenancy start.'});
-  const portalUsers=(await pool.query('SELECT id,disabled FROM users WHERE rent_lease_id=$1 OR ($2::text IS NOT NULL AND meter_code=$2)',[lease.id,lease.meter_code])).rows;
-  if((await pool.query("SELECT 1 FROM rent_settlements WHERE lease_id=$1 AND status='awaiting_approval'",[lease.id])).rowCount)return res.status(409).json({ok:false,message:'A final settlement is already awaiting approval for this tenancy.'});
-  const existingFinal=(await pool.query("SELECT id,amount,period_start,period_end FROM rent_charges WHERE lease_id=$1 AND charge_type='rent' AND period_start<=$2::date AND period_end>$2::date ORDER BY period_start DESC LIMIT 1",[lease.id,end])).rows[0]||null;
-  await pool.query('UPDATE rent_leases SET end_date=$2::date,updated_at=now() WHERE id=$1',[lease.id,end]);await generateCharges(pool,lease.id);
-  const previewCharge=existingFinal?existingFinal:(await pool.query("SELECT id,amount,period_start,period_end FROM rent_charges WHERE lease_id=$1 AND charge_type='rent' AND period_end=$2::date AND period_start<=$2::date ORDER BY period_start DESC LIMIT 1",[lease.id,end])).rows[0]||null;
-  let previewDelta=0,previewCredit=0;if(existingFinal){const start=dateText(existingFinal.period_start||lease.start_date),oldEnd=dateText(existingFinal.period_end),fullDays=Math.max(1,Math.round((Date.parse(oldEnd+'T00:00:00Z')-Date.parse(start+'T00:00:00Z'))/86400000)+1),occupiedDays=Math.max(1,Math.round((Date.parse(end+'T00:00:00Z')-Date.parse(start+'T00:00:00Z'))/86400000)+1),newAmount=Math.max(1,Math.round(Number(existingFinal.amount)*occupiedDays/fullDays)),paid=Number((await pool.query('SELECT COALESCE(sum(amount),0)::int n FROM rent_allocations WHERE charge_id=$1 AND reversed_at IS NULL',[existingFinal.id])).rows[0].n);previewDelta=newAmount-Number(existingFinal.amount);previewCredit=Math.max(0,paid-newAmount);}
-  const futureCredit=Number((await pool.query('SELECT COALESCE(sum(a.amount),0)::int n FROM rent_allocations a JOIN rent_charges c ON c.id=a.charge_id WHERE c.lease_id=$1 AND c.period_start>$2::date AND c.voided_at IS NULL AND a.reversed_at IS NULL',[lease.id,end])).rows[0].n);
-  const due=Math.max(0,Number((await pool.query(`SELECT COALESCE(sum(c.amount-COALESCE(a.paid,0)),0)::int n FROM rent_charges c LEFT JOIN (SELECT charge_id,sum(amount) paid FROM rent_allocations WHERE reversed_at IS NULL GROUP BY charge_id) a ON a.charge_id=c.id WHERE c.lease_id=$1 AND c.voided_at IS NULL AND c.period_start<=$2::date`,[lease.id,end])).rows[0].n)+previewDelta);
-  const months={monthly:1,quarterly:3,half_yearly:6,annually:12}[lease.billing_frequency]||1;let generatedFinalPeriodEnd=null;if(previewCharge&&!existingFinal){const fullEnd=addMonths(dateText(previewCharge.period_start),months);fullEnd.setUTCDate(fullEnd.getUTCDate()-1);generatedFinalPeriodEnd=fullEnd.toISOString().slice(0,10);}
-  const deposit=await depositBalance(pool,lease.id),deduction=Math.min(deposit,due),refund=deposit-deduction,credit=(await rentCreditBalance(pool,lease.id))+previewCredit+futureCredit;
-  const settlement=(await pool.query(`INSERT INTO rent_settlements(lease_id,effective_date,rent_due,deposit_balance,proposed_deduction,proposed_refund,rent_credit_balance,proposed_credit_refund,status,statement,created_by)
-   VALUES($1,$2::date,$3,$4,$5,$6,$7,$7,'awaiting_approval',$8::jsonb,$9) RETURNING *`,[lease.id,end,due,deposit,deduction,refund,credit,JSON.stringify({tenant:lease.tenant_name,unit:lease.unit_label,account:lease.rent_account_ref,depositBalance:deposit,rentDue:due,proposedDeduction:deduction,proposedRefund:refund,rentCreditBalance:credit,proposedCreditRefund:credit,futureAdvanceCredit:futureCredit,previousEndDate:lease.end_date,previousStatus:lease.status,previousPortalAccess:portalUsers.map(u=>({userId:u.id,disabled:!!u.disabled})),generatedFinalChargeId:existingFinal?null:previewCharge&&previewCharge.id,generatedFinalChargeAmount:existingFinal?null:Number(lease.rent_amount),generatedFinalPeriodEnd,existingFinalChargeId:existingFinal&&existingFinal.id}),actor(req).id])).rows[0];
-  const approval=await createApproval(pool,req,'final_settlement',lease.id,{settlementId:settlement.id},'Approve final rent settlement and deposit refund/deduction for '+lease.tenant_name+' on '+end);
-  const creditRefundApproval=credit>0?await createApproval(pool,req,'rent_credit_refund',lease.id,{amount:credit,note:'Final tenancy credit refund reservation for settlement '+settlement.id,settlementId:settlement.id},'Approve refund of unallocated rent credit on final settlement '+settlement.id):null;
-  await pool.query("UPDATE rent_settlements SET status='awaiting_approval',statement=statement||$2::jsonb WHERE id=$1",[settlement.id,JSON.stringify({creditRefundApprovalId:creditRefundApproval&&creditRefundApproval.id})]);
-  const revokedPortalUsers=(await pool.query('UPDATE users SET disabled=true WHERE rent_lease_id=$1 OR ($2::text IS NOT NULL AND meter_code=$2) RETURNING id',[lease.id,lease.meter_code])).rows;
-  if(revokedPortalUsers.length)await pool.query('DELETE FROM sessions WHERE user_id=ANY($1::uuid[])',[revokedPortalUsers.map(u=>u.id)]);
-  await audit(pool,req,'RENT_FINAL_SETTLEMENT_PREPARED',{settlementId:settlement.id,approvalId:approval.id,rentDue:due,deposit,deduction,refund,portalAccessRevoked:revokedPortalUsers.length});
-  res.status(201).json({ok:true,settlement,approval,creditRefundApproval,remainingRentDue:Math.max(0,due-deduction)});
+  const end=String(req.body&&req.body.endDate||'');
+  if(!validDate(end)||end>today())return res.status(400).json({ok:false,message:'Enter the actual move-out date (today or earlier).'});
+  const client=await pool.connect();
+  try{
+   await client.query('BEGIN');
+   const lease=(await client.query("SELECT * FROM rent_leases WHERE id=$1 AND status='active' FOR UPDATE",[req.params.leaseId])).rows[0];
+   if(!lease){await client.query('ROLLBACK');return res.status(404).json({ok:false,message:'Active tenancy not found.'});}
+   if(end<dateText(lease.start_date)){await client.query('ROLLBACK');return res.status(400).json({ok:false,message:'Move-out date cannot be before tenancy start.'});}
+   const portalUsers=(await client.query('SELECT id,disabled FROM users WHERE rent_lease_id=$1 OR ($2::text IS NOT NULL AND meter_code=$2)',[lease.id,lease.meter_code])).rows;
+   if((await client.query("SELECT 1 FROM rent_settlements WHERE lease_id=$1 AND status='awaiting_approval'",[lease.id])).rowCount){
+    await client.query('ROLLBACK');
+    return res.status(409).json({ok:false,message:'A final settlement is already awaiting approval for this tenancy.'});
+   }
+   const existingFinal=(await client.query("SELECT id,amount,period_start,period_end FROM rent_charges WHERE lease_id=$1 AND charge_type='rent' AND period_start<=$2::date AND period_end>$2::date ORDER BY period_start DESC LIMIT 1",[lease.id,end])).rows[0]||null;
+   await client.query('UPDATE rent_leases SET end_date=$2::date,updated_at=now() WHERE id=$1',[lease.id,end]);
+   await generateCharges(client,lease.id);
+   const payments=(await client.query("SELECT id FROM rent_payments WHERE lease_id=$1 AND status IN ('confirmed','unallocated','allocated') ORDER BY created_at",[lease.id])).rows;
+   for(const payment of payments)await allocateRentPaymentInTransaction(client,payment.id);
+   const previewCharge=existingFinal?existingFinal:(await client.query("SELECT id,amount,period_start,period_end FROM rent_charges WHERE lease_id=$1 AND charge_type='rent' AND period_end=$2::date AND period_start<=$2::date ORDER BY period_start DESC LIMIT 1",[lease.id,end])).rows[0]||null;
+   let previewDelta=0,previewCredit=0;
+   if(existingFinal){
+    const periodStart=dateText(existingFinal.period_start||lease.start_date),oldEnd=dateText(existingFinal.period_end);
+    const fullDays=Math.max(1,Math.round((Date.parse(oldEnd+'T00:00:00Z')-Date.parse(periodStart+'T00:00:00Z'))/86400000)+1);
+    const occupiedDays=Math.max(1,Math.round((Date.parse(end+'T00:00:00Z')-Date.parse(periodStart+'T00:00:00Z'))/86400000)+1);
+    const newAmount=Math.max(1,Math.round(Number(existingFinal.amount)*occupiedDays/fullDays));
+    const paid=Number((await client.query('SELECT COALESCE(sum(amount),0)::int n FROM rent_allocations WHERE charge_id=$1 AND reversed_at IS NULL',[existingFinal.id])).rows[0].n);
+    previewDelta=newAmount-Number(existingFinal.amount);
+    previewCredit=Math.max(0,paid-newAmount);
+   }
+   const futureCredit=Number((await client.query('SELECT COALESCE(sum(a.amount),0)::int n FROM rent_allocations a JOIN rent_charges c ON c.id=a.charge_id WHERE c.lease_id=$1 AND c.period_start>$2::date AND c.voided_at IS NULL AND a.reversed_at IS NULL',[lease.id,end])).rows[0].n);
+   const due=Math.max(0,Number((await client.query(`SELECT COALESCE(sum(c.amount-COALESCE(a.paid,0)),0)::int n FROM rent_charges c LEFT JOIN (SELECT charge_id,sum(amount) paid FROM rent_allocations WHERE reversed_at IS NULL GROUP BY charge_id) a ON a.charge_id=c.id WHERE c.lease_id=$1 AND c.voided_at IS NULL AND c.period_start<=$2::date`,[lease.id,end])).rows[0].n)+previewDelta);
+   const months={monthly:1,quarterly:3,half_yearly:6,annually:12}[lease.billing_frequency]||1;
+   let generatedFinalPeriodEnd=null;
+   if(previewCharge&&!existingFinal){const fullEnd=addMonths(dateText(previewCharge.period_start),months);fullEnd.setUTCDate(fullEnd.getUTCDate()-1);generatedFinalPeriodEnd=fullEnd.toISOString().slice(0,10);}
+   const deposit=await depositBalance(client,lease.id);
+   const deduction=Math.min(deposit,due),refund=deposit-deduction;
+   const credit=(await rentCreditBalance(client,lease.id))+previewCredit+futureCredit;
+   const settlement=(await client.query(`INSERT INTO rent_settlements(lease_id,effective_date,rent_due,deposit_balance,proposed_deduction,proposed_refund,rent_credit_balance,proposed_credit_refund,status,statement,created_by)
+    VALUES($1,$2::date,$3,$4,$5,$6,$7,$7,'awaiting_approval',$8::jsonb,$9) RETURNING *`,[lease.id,end,due,deposit,deduction,refund,credit,JSON.stringify({tenant:lease.tenant_name,unit:lease.unit_label,account:lease.rent_account_ref,depositBalance:deposit,rentDue:due,proposedDeduction:deduction,proposedRefund:refund,rentCreditBalance:credit,proposedCreditRefund:credit,futureAdvanceCredit:futureCredit,previousEndDate:lease.end_date,previousStatus:lease.status,previousPortalAccess:portalUsers.map(u=>({userId:u.id,disabled:!!u.disabled})),generatedFinalChargeId:existingFinal?null:previewCharge&&previewCharge.id,generatedFinalChargeAmount:existingFinal?null:Number(lease.rent_amount),generatedFinalPeriodEnd,existingFinalChargeId:existingFinal&&existingFinal.id}),actor(req).id])).rows[0];
+   const approval=await createApproval(client,req,'final_settlement',lease.id,{settlementId:settlement.id},'Approve final rent settlement and deposit refund/deduction for '+lease.tenant_name+' on '+end);
+   const creditRefundApproval=credit>0?await createApproval(client,req,'rent_credit_refund',lease.id,{amount:credit,note:'Final tenancy credit refund reservation for settlement '+settlement.id,settlementId:settlement.id},'Approve refund of unallocated rent credit on final settlement '+settlement.id):null;
+   await client.query("UPDATE rent_settlements SET status='awaiting_approval',statement=statement||$2::jsonb WHERE id=$1",[settlement.id,JSON.stringify({creditRefundApprovalId:creditRefundApproval&&creditRefundApproval.id})]);
+   const revokedPortalUsers=(await client.query('UPDATE users SET disabled=true WHERE rent_lease_id=$1 OR ($2::text IS NOT NULL AND meter_code=$2) RETURNING id',[lease.id,lease.meter_code])).rows;
+   if(revokedPortalUsers.length)await client.query('DELETE FROM sessions WHERE user_id=ANY($1::uuid[])',[revokedPortalUsers.map(u=>u.id)]);
+   await audit(client,req,'RENT_FINAL_SETTLEMENT_PREPARED',{settlementId:settlement.id,approvalId:approval.id,rentDue:due,deposit,deduction,refund,portalAccessRevoked:revokedPortalUsers.length});
+   await client.query('COMMIT');
+   res.status(201).json({ok:true,settlement,approval,creditRefundApproval,remainingRentDue:Math.max(0,due-deduction)});
+  }catch(e){
+   await client.query('ROLLBACK').catch(()=>{});
+   req.auditRecorded=false;
+   throw e;
+  }finally{client.release();}
  }));
  app.get(base+'/settlements',managerFinance,wrap(async(_req,res)=>res.json({ok:true,items:(await pool.query(`SELECT s.*,l.tenant_name,l.unit_label,l.rent_account_ref FROM rent_settlements s JOIN rent_leases l ON l.id=s.lease_id ORDER BY s.created_at DESC LIMIT 300`)).rows})));
  app.get(base+'/settlements/:id/statement.pdf',managerFinance,wrap(async(req,res)=>{const s=(await pool.query('SELECT s.*,l.tenant_name,l.unit_label,l.rent_account_ref FROM rent_settlements s JOIN rent_leases l ON l.id=s.lease_id WHERE s.id=$1',[req.params.id])).rows[0];if(!s)return res.status(404).json({ok:false,message:'Settlement not found.'});const charges=(await pool.query('SELECT c.period_start,c.period_end,c.due_date,c.amount,COALESCE(sum(a.amount) FILTER(WHERE a.reversed_at IS NULL),0)::int paid FROM rent_charges c LEFT JOIN rent_allocations a ON a.charge_id=c.id WHERE c.lease_id=$1 AND c.voided_at IS NULL GROUP BY c.id ORDER BY c.period_start',[s.lease_id])).rows;const deposits=(await pool.query('SELECT kind,amount,reference,note,status,created_at FROM rent_deposit_transactions WHERE lease_id=$1 ORDER BY created_at',[s.lease_id])).rows;const creditRefunds=(await pool.query('SELECT amount,status FROM rent_credit_refunds WHERE lease_id=$1',[s.lease_id])).rows;const depPaid=deposits.filter(x=>x.kind==='refund'&&x.status==='paid').reduce((n,x)=>n+Number(x.amount),0),depPending=deposits.filter(x=>x.kind==='refund'&&x.status==='approved_pending').reduce((n,x)=>n+Number(x.amount),0),crPaid=creditRefunds.filter(x=>x.status==='paid').reduce((n,x)=>n+Number(x.amount),0),crPending=creditRefunds.filter(x=>x.status==='approved').reduce((n,x)=>n+Number(x.amount),0);const pdf=await makeFinalSettlementPdf({...s,charges,deposits,depositRefundPaid:depPaid,depositRefundPending:depPending,creditRefundPaid:crPaid,creditRefundPending:crPending});res.setHeader('Content-Type','application/pdf');res.setHeader('Content-Disposition','attachment; filename="mauriskade-final-settlement-'+s.rent_account_ref+'.pdf"');res.send(pdf);}));
