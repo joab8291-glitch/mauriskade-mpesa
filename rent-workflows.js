@@ -263,6 +263,24 @@ function registerRentWorkflowRoutes({app,pool,env={}}){
 
  app.get(base+'/payments/all',managerFinance,wrap(async(req,res)=>{const items=(await pool.query(`SELECT p.id,p.lease_id,p.amount,p.method,p.status,p.mpesa_receipt,p.external_reference,p.transaction_time,p.created_at,l.tenant_name,l.unit_label,l.rent_account_ref,r.receipt_number,r.status receipt_status FROM rent_payments p LEFT JOIN rent_leases l ON l.id=p.lease_id LEFT JOIN rent_receipts r ON r.payment_id=p.id WHERE p.status IN ('confirmed','allocated','reversed') ORDER BY COALESCE(p.transaction_time,p.created_at) DESC LIMIT 500`)).rows;res.json({ok:true,items});}));
  app.get(base+'/reminders',managerFinance,wrap(async(_req,res)=>{const openSmsConfigured=!!(env.OPENSMS_API_TOKEN&&env.OPENSMS_SENDER_ID),webhookConfigured=!!env.RENT_NOTIFICATION_WEBHOOK_URL;res.json({ok:true,items:(await pool.query(`SELECT j.*,l.tenant_name,l.unit_label,l.rent_account_ref FROM rent_reminder_jobs j JOIN rent_leases l ON l.id=j.lease_id ORDER BY j.scheduled_for DESC,j.created_at DESC LIMIT 500`)).rows,configured:openSmsConfigured||webhookConfigured,openSmsConfigured,webhookConfigured,provider:openSmsConfigured?'OpenSMS':webhookConfigured?'Webhook':'Not configured'});}));
+ app.post(base+'/reminders/:id/retry',managerFinance,wrap(async(req,res)=>{
+  const client=await pool.connect();
+  try{
+   await client.query('BEGIN');
+   const job=(await client.query("SELECT id,status,attempts,last_error FROM rent_reminder_jobs WHERE id=$1 FOR UPDATE",[req.params.id])).rows[0];
+   if(!job){await client.query('ROLLBACK');return res.status(404).json({ok:false,message:'Reminder job not found.'});}
+   if(job.status!=='failed'||!(/not enough balance/i.test(String(job.last_error||'')))){
+    await client.query('ROLLBACK');
+    return res.status(409).json({ok:false,message:'Only failed SMS reminders blocked by an insufficient OpenSMS balance can be retried here. Confirm the provider balance has been topped up first.'});
+   }
+   const updated=(await client.query("UPDATE rent_reminder_jobs SET status='queued',attempts=0,last_error=NULL,updated_at=now() WHERE id=$1 RETURNING *",[job.id])).rows[0];
+   await audit(client,req,'RENT_REMINDER_REQUEUED',{reminderJobId:job.id,previousAttempts:job.attempts});
+   await client.query('COMMIT');
+   res.json({ok:true,item:updated,message:'Reminder queued for the next automation run.'});
+  }catch(e){await client.query('ROLLBACK').catch(()=>{});req.auditRecorded=false;throw e;}
+  finally{client.release();}
+ }));
+
  app.get(base+'/communications',managerFinance,wrap(async(_req,res)=>res.json({ok:true,items:(await pool.query(`SELECT c.*,l.tenant_name,l.unit_label FROM rent_communication_log c LEFT JOIN rent_leases l ON l.id=c.lease_id ORDER BY c.created_at DESC LIMIT 500`)).rows})));
  app.get(base+'/disputes',managerFinance,wrap(async(_req,res)=>res.json({ok:true,items:(await pool.query(`SELECT d.*,l.tenant_name,l.unit_label FROM rent_disputes d JOIN rent_leases l ON l.id=d.lease_id ORDER BY d.follow_up_date,d.created_at DESC LIMIT 300`)).rows})));
 
