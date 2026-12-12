@@ -139,9 +139,13 @@ function makeReceiptPdf(lines) {
  return Buffer.from(pdf,'binary');
 }
 async function adoptUnmatchedCombinedCallback(pool,checkoutId,cb,items){
- if(items.PhoneNumber==null||!Number.isSafeInteger(Number(items.Amount)))return null;
- const phone=String(items.PhoneNumber),amount=Number(items.Amount);
- const candidates=(await pool.query("SELECT id FROM combined_payments WHERE status IN ('pending','review') AND checkout_request_id IS NULL AND phone=$1 AND total_amount=$2 AND created_at>now()-interval '24 hours' AND (status='pending' OR failure_reason LIKE 'STK request outcome uncertain%' OR failure_reason LIKE 'No amount-bearing M-Pesa callback%') ORDER BY created_at DESC LIMIT 2",[phone,amount])).rows;
+ // A Daraja timeout can hide the STK response (and therefore CheckoutRequestID), while
+ // Safaricom may still deliver a callback. Match by the payer phone and, when present,
+ // the callback amount. If metadata is absent, only adopt a single outstanding request
+ // for that phone in a short window; never guess between multiple candidate payments.
+ if(items.PhoneNumber==null)return null;
+ const phone=String(items.PhoneNumber),amount=Number.isSafeInteger(Number(items.Amount))?Number(items.Amount):null;
+ const candidates=(await pool.query("SELECT id FROM combined_payments WHERE status IN ('pending','review') AND checkout_request_id IS NULL AND phone=$1 AND ($2::int IS NULL OR total_amount=$2) AND created_at>now()-interval '15 minutes' AND (status='pending' OR failure_reason LIKE 'STK request outcome uncertain%' OR failure_reason LIKE 'No amount-bearing M-Pesa callback%') ORDER BY created_at DESC LIMIT 2",[phone,amount])).rows;
  if(candidates.length!==1)return null;
  const client=await pool.connect();let adoptedId=null;
  try{
@@ -149,7 +153,7 @@ async function adoptUnmatchedCombinedCallback(pool,checkoutId,cb,items){
   const locked=(await client.query('SELECT * FROM combined_payments WHERE id=$1 FOR UPDATE',[candidates[0].id])).rows[0];
   const reason=String(locked&&locked.failure_reason||'');
   const recoverable=locked&&(locked.status==='pending'||(locked.status==='review'&&(reason.startsWith('STK request outcome uncertain')||reason.startsWith('No amount-bearing M-Pesa callback'))));
-  if(recoverable&&!locked.checkout_request_id&&Number(locked.total_amount)===amount&&String(locked.phone)===phone){
+  if(recoverable&&!locked.checkout_request_id&&(amount===null||Number(locked.total_amount)===amount)&&String(locked.phone)===phone){
    await client.query("UPDATE combined_payments SET checkout_request_id=$2,merchant_request_id=$3,status='pending',failure_reason=NULL,updated_at=now() WHERE id=$1",[locked.id,checkoutId,cb.MerchantRequestID||null]);
    await client.query("UPDATE rent_payments SET checkout_request_id=$2,merchant_request_id=$3,status='pending',notes=NULL,updated_at=now() WHERE id=$1 AND combined_payment_id=$4 AND status IN ('pending','review')",[locked.rent_payment_id,checkoutId,cb.MerchantRequestID||null,locked.id]);
    await client.query("UPDATE transactions SET checkout_request_id=$2,merchant_request_id=$3,status='PENDING_PAYMENT',last_error=NULL,result_desc=NULL,updated_at=now() WHERE id=$1 AND combined_payment_id=$4 AND status IN ('PENDING_PAYMENT','NEEDS_REVIEW')",[locked.water_transaction_id,checkoutId,cb.MerchantRequestID||null,locked.id]);
@@ -186,6 +190,20 @@ async function processRentStkCallback(pool,checkoutId,cb,issueWaterToken){
    await client.query('BEGIN');
    const locked=(await client.query('SELECT * FROM combined_payments WHERE id=$1 FOR UPDATE',[combined.id])).rows[0];
    const staleReview=locked&&locked.status==='review'&&(String(locked.failure_reason||'').startsWith('No amount-bearing M-Pesa callback')||String(locked.failure_reason||'').startsWith('STK request outcome uncertain'));
+   const queryConfirmedAwaitingReceipt=locked&&locked.status==='confirmed'&&!locked.mpesa_receipt&&String(locked.failure_reason||'').startsWith('Safaricom STK query confirmed payment; receipt callback pending')&&code===0&&receipt&&Number.isSafeInteger(paid)&&paid===Number(locked.total_amount);
+   if(queryConfirmedAwaitingReceipt){
+    if(await hasMpesaReceiptCollision(client,receipt,{rentPaymentId:locked.rent_payment_id,waterTransactionId:locked.water_transaction_id,combinedPaymentId:locked.id})){
+     await client.query("UPDATE combined_payments SET failure_reason='Late M-Pesa receipt collides with another ledger reference; verify statement.',raw_payload=$2,updated_at=now() WHERE id=$1",[locked.id,JSON.stringify(cb)]);
+     await client.query('COMMIT');
+     await recordAdminAction(pool,null,'MPESA_RECEIPT_COLLISION',null,{receipt,combinedPaymentId:locked.id},'NEEDS_REVIEW');
+     return true;
+    }
+    await client.query("UPDATE combined_payments SET mpesa_receipt=$2,raw_payload=$3,failure_reason=NULL,updated_at=now() WHERE id=$1 AND status='confirmed' AND mpesa_receipt IS NULL",[locked.id,receipt,JSON.stringify(cb)]);
+    await client.query("UPDATE rent_payments SET mpesa_receipt=$2,raw_payload=$3,notes=NULL,payer_phone=COALESCE($4,payer_phone),updated_at=now() WHERE id=$1 AND status IN ('confirmed','allocated') AND mpesa_receipt IS NULL",[locked.rent_payment_id,receipt,JSON.stringify(cb),items.PhoneNumber?String(items.PhoneNumber):null]);
+    await client.query("UPDATE transactions SET mpesa_receipt=$2,updated_at=now() WHERE id=$1 AND status IN ('PAID','ISSUING','RETRY','TOKEN_ISSUED') AND mpesa_receipt IS NULL",[locked.water_transaction_id,receipt]);
+    await client.query('COMMIT');
+    return true;
+   }
    if(!locked||(locked.status!=='pending'&&!staleReview)){await client.query('COMMIT');return true;}
    leaseId=locked.lease_id;waterId=locked.water_transaction_id;
    if(code===0&&receipt&&await hasMpesaReceiptCollision(client,receipt,{rentPaymentId:locked.rent_payment_id,waterTransactionId:waterId,combinedPaymentId:locked.id})){
@@ -202,7 +220,9 @@ async function processRentStkCallback(pool,checkoutId,cb,issueWaterToken){
     await client.query("UPDATE rent_payments SET status='failed',notes=$2,raw_payload=$3,updated_at=now() WHERE id=$1 AND (status='pending' OR (status='review' AND (notes LIKE 'Combined payment callback missing%' OR notes LIKE 'STK request outcome uncertain%')))",[locked.rent_payment_id,cb.ResultDesc||'M-Pesa payment failed',JSON.stringify(cb)]);
     await client.query("UPDATE transactions SET status='FAILED',result_desc=$2,updated_at=now() WHERE id=$1 AND (status='PENDING_PAYMENT' OR (status='NEEDS_REVIEW' AND (last_error LIKE 'Combined payment callback missing%' OR last_error LIKE 'STK request outcome uncertain%')))",[waterId,cb.ResultDesc||'M-Pesa payment failed']);
    }else if(!receipt||!Number.isSafeInteger(paid)||paid!==Number(locked.total_amount)){
-    const reason='Combined payment amount/receipt mismatch; expected KSh '+locked.total_amount+', callback amount '+(Number.isFinite(paid)?paid:'unknown')+'. Verify before allocating rent or issuing water.';
+    const reason=(!receipt||!Number.isSafeInteger(paid))
+    ? 'No amount-bearing M-Pesa callback metadata received; verifying the exact STK checkout with Safaricom before allocating rent or issuing water.'
+    : 'Combined payment amount/receipt mismatch; expected KSh '+locked.total_amount+', callback amount '+(Number.isFinite(paid)?paid:'unknown')+'. Verify before allocating rent or issuing water.';
     await client.query("UPDATE combined_payments SET status='review',failure_reason=$2,mpesa_receipt=COALESCE(mpesa_receipt,$3),raw_payload=$4,updated_at=now() WHERE id=$1",[locked.id,reason,receipt,JSON.stringify(cb)]);
     await client.query("UPDATE rent_payments SET status='review',notes=$2,mpesa_receipt=COALESCE(mpesa_receipt,$3),raw_payload=$4,updated_at=now() WHERE id=$1 AND (status='pending' OR (status='review' AND (notes LIKE 'Combined payment callback missing%' OR notes LIKE 'STK request outcome uncertain%')))",[locked.rent_payment_id,reason,receipt,JSON.stringify(cb)]);
     await client.query("UPDATE transactions SET status='NEEDS_REVIEW',last_error=$2,mpesa_receipt=COALESCE(mpesa_receipt,$3),updated_at=now() WHERE id=$1 AND (status='PENDING_PAYMENT' OR (status='NEEDS_REVIEW' AND (last_error LIKE 'Combined payment callback missing%' OR last_error LIKE 'STK request outcome uncertain%')))",[waterId,reason,receipt]);
