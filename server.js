@@ -1658,7 +1658,7 @@ async function worker() {
     const combinedStale = await pool.query(
       `SELECT id, checkout_request_id, rent_payment_id, water_transaction_id
          FROM combined_payments
-        WHERE status IN ('pending','review') AND checkout_request_id IS NOT NULL AND mpesa_receipt IS NULL
+        WHERE status IN ('pending','review') AND checkout_request_id IS NOT NULL
           AND (status='pending' OR failure_reason LIKE 'No amount-bearing M-Pesa callback%' OR failure_reason LIKE 'STK request outcome uncertain%')
           AND updated_at < now() - interval '90 seconds'
           AND created_at > now() - interval '24 hours'
@@ -1666,7 +1666,39 @@ async function worker() {
     for (const c of combinedStale.rows) {
       try {
         const q = await stkQuery(c.checkout_request_id);
-        if (q.ResultCode === undefined || String(q.ResultCode) === '0') { await pool.query("UPDATE combined_payments SET updated_at=now() WHERE id=$1", [c.id]); continue; }
+        if (q.ResultCode === undefined) { await pool.query("UPDATE combined_payments SET updated_at=now() WHERE id=$1", [c.id]); continue; }
+        if (String(q.ResultCode) === '0') {
+          // STK Query success is authoritative for this exact CheckoutRequestID. Daraja's
+          // query response omits callback metadata, but the requested total is persisted on
+          // combined_payments and is the amount Safaricom processed for this checkout.
+          // Confirm both ledgers atomically; keep the M-Pesa receipt nullable until the late
+          // callback enriches it. The checkout ID remains the durable provider reference.
+          const client = await pool.connect(); let finalized = false, leaseId = null, rentPaymentId = null, waterId = null;
+          try {
+            await client.query('BEGIN');
+            const locked = (await client.query('SELECT * FROM combined_payments WHERE id=$1 FOR UPDATE', [c.id])).rows[0];
+            const recoverable = locked && ['pending','review'].includes(locked.status)
+              && (locked.status === 'pending' || String(locked.failure_reason || '').startsWith('No amount-bearing M-Pesa callback') || String(locked.failure_reason || '').startsWith('STK request outcome uncertain'));
+            if (recoverable) {
+              leaseId = locked.lease_id; rentPaymentId = locked.rent_payment_id; waterId = locked.water_transaction_id;
+              await client.query("UPDATE combined_payments SET status='confirmed',paid_at=COALESCE(paid_at,now()),failure_reason='Safaricom STK query confirmed payment; receipt callback pending',raw_payload=$2,updated_at=now() WHERE id=$1 AND status IN ('pending','review')", [c.id, JSON.stringify(q)]);
+              await client.query("UPDATE rent_payments SET status='confirmed',transaction_time=COALESCE(transaction_time,now()),notes='Safaricom STK query confirmed payment; M-Pesa receipt callback pending',raw_payload=$2,updated_at=now() WHERE id=$1 AND status IN ('pending','review') AND mpesa_receipt IS NULL", [rentPaymentId, JSON.stringify(q)]);
+              await client.query("UPDATE transactions SET status='PAID',paid_at=COALESCE(paid_at,now()),result_desc='Safaricom STK query confirmed combined payment; receipt callback pending',last_error=NULL,updated_at=now() WHERE id=$1 AND status IN ('PENDING_PAYMENT','NEEDS_REVIEW')", [waterId]);
+              finalized = true;
+            }
+            await client.query('COMMIT');
+          } catch (e) { await client.query('ROLLBACK').catch(() => {}); throw e; }
+          finally { client.release(); }
+          if (finalized) {
+            const rent = require('./rent');
+            await rent.generateCharges(pool, leaseId);
+            await rent.allocateRentPayment(pool, rentPaymentId);
+            await rent.createReceipt(pool, rentPaymentId);
+            await issueToken(waterId, true);
+            log('COMBINED_STK_QUERY_CONFIRMED', { combinedPaymentId: c.id, checkoutId: c.checkout_request_id, receiptPending: true });
+          }
+          continue;
+        }
         const reason = `Safaricom confirmed payment failure (ResultCode ${q.ResultCode}): ${q.ResultDesc || 'Payment was not completed.'}`;
         const client = await pool.connect();
         try {
