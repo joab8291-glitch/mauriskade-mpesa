@@ -237,6 +237,29 @@ test('late combined callback safely adopts an uncertain review row and confirms 
   }finally{await db.close();}
 });
 
+
+test('rent-only STK review reconciliation requires the exact receipt and uses the payment tenancy', async () => {
+  const fs=require('node:fs'),path=require('node:path');const {PGlite}=require('@electric-sql/pglite');const db=new PGlite();
+  try{
+    await db.exec('CREATE ROLE anon; CREATE ROLE authenticated;');await db.exec(fs.readFileSync(path.join(__dirname,'../schema.sql'),'utf8'));
+    const query=async(sql,args=[])=>{const r=await db.query(sql,args);return {...r,rowCount:r.rows.length||(r.affectedRows||0)};};const pool={query,connect:async()=>({query,release(){}})};
+    const lease=(await query("INSERT INTO rent_leases(tenant_name,unit_label,rent_account_ref,rent_amount,billing_frequency,start_date,due_day,status) VALUES('Jane Tenant','A-01','RENT-STK1',1500,'monthly','2026-12-01',1,'active') RETURNING id")).rows[0];
+    const payment=(await query("INSERT INTO rent_payments(lease_id,rent_account_ref,payer_phone,amount,requested_amount,method,status,notes) VALUES($1,'RENT-STK1','254712345678',1500,1500,'mpesa_stk','review','STK request outcome uncertain') RETURNING id",[lease.id])).rows[0];
+    const routes={};const app={get:(p,...h)=>routes['GET '+p]=h,post:(p,...h)=>routes['POST '+p]=h,patch:(p,...h)=>routes['PATCH '+p]=h};
+    const {registerRentRoutes}=require('../rent');
+    registerRentRoutes({app,pool,requireUser:(q,r,n)=>n(),requireReady:(q,r,n)=>n(),normPhone:()=>null,darajaPost:async()=>({}),payLimit:null,mpesaShortcode:'4328771',callbackBaseUrl:'https://api.mauriskade.co.ke',callbackSecret:'secret'});
+    const handler=routes['POST /api/admin/rent/payments/:id/reconcile'][0];
+    const invoke=async(body)=>{const res={statusCode:200,body:null,status(n){this.statusCode=n;return this;},json(v){this.body=v;return this;}};await handler({params:{id:payment.id},body,adminActor:{id:'finance-1',displayName:'Finance Officer',role:'finance',username:'finance',source:'staff_session'}},res);return res;};
+    const incomplete=await invoke({rentAccountRef:'RENT-STK1',verificationNote:'Verified statement'});
+    assert.equal(incomplete.statusCode,400,'uncertain STK rent cannot be confirmed without receipt and amount');
+    const complete=await invoke({rentAccountRef:'RENT-STK1',verificationNote:'Verified against Safaricom statement',mpesaReceipt:'QRENTMAN123',verifiedAmount:1500});
+    assert.equal(complete.statusCode,200);
+    const state=(await query('SELECT status,mpesa_receipt,verified_by,verification_note FROM rent_payments WHERE id=$1',[payment.id])).rows[0];
+    assert.equal(state.status,'allocated');assert.equal(state.mpesa_receipt,'QRENTMAN123');assert.equal(state.verified_by,'finance-1');
+    assert.equal(state.verification_note,'Verified against Safaricom statement');
+  }finally{await db.close();}
+});
+
 test('late rent-only callback adopts one exact uncertain request and refuses ambiguous matches', async () => {
   const fs=require('node:fs'),path=require('node:path');const {PGlite}=require('@electric-sql/pglite');const db=new PGlite();
   try{
