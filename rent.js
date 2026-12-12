@@ -379,9 +379,19 @@ function registerRentRoutes({app,pool,requireUser,requireReady,normPhone,darajaP
  }));
  app.post(admin+'/leases',wrap(async(req,res)=>{
   const b=req.body||{},meter=String(b.meterCode||'').trim()||null,propertyUnitId=String(b.propertyUnitId||'').trim()||null,tenant=String(b.tenantName||'').trim(),unit=String(b.unitLabel||'').trim(),ref=String(b.rentAccountRef||'').trim().toUpperCase(),amount=Number(b.rentAmount),freq=String(b.billingFrequency||'monthly'),start=String(b.startDate||'').slice(0,10),end=b.endDate?String(b.endDate).slice(0,10):null,day=Number(b.dueDay||1),deposit=Number(b.securityDeposit||0),email=String(b.tenantEmail||'').trim().toLowerCase(),phoneInput=String(b.tenantPhone||'').trim();
-  let phone=null;try{if(phoneInput)phone=normalizeKenyanMobile(phoneInput);}catch{return res.status(400).json({ok:false,message:'Enter a valid Kenyan tenant mobile number for SMS reminders.'});}
-  if((!meter&&!propertyUnitId)||!tenant||!unit||!validRentReference(ref)||!Number.isSafeInteger(amount)||amount<1||!FREQUENCIES[freq]||!/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(start)||(end&&(!/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(end)||end<start))||day<1||day>28||!Number.isSafeInteger(deposit)||deposit<0||deposit>10000000||(email&&!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)))return res.status(400).json({ok:false,message:'Complete all tenancy fields with valid values.'});
-  if(!validDate(start)||(end&&!validDate(end)))return res.status(400).json({ok:false,message:'Enter valid tenancy dates.'});
+  if(!propertyUnitId&&!meter)return res.status(400).json({ok:false,message:'Select a registered property unit or Hydro meter.'});
+  if(!tenant)return res.status(400).json({ok:false,message:'Enter the tenant full name.'});
+  if(!unit)return res.status(400).json({ok:false,message:'Enter the unit or flat number.'});
+  if(!validRentReference(ref))return res.status(400).json({ok:false,message:'Use a rent reference in the format RENT-ROOM1 (hyphen, no spaces).'});
+  if(!Number.isSafeInteger(amount)||amount<1)return res.status(400).json({ok:false,message:'Enter the rent as a whole amount greater than KSh 0.'});
+  if(!FREQUENCIES[freq])return res.status(400).json({ok:false,message:'Select a valid billing frequency.'});
+  if(!/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(start)||!validDate(start))return res.status(400).json({ok:false,message:'Enter a valid tenancy start date.'});
+  if(end&&(!/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(end)||!validDate(end)||end<start))return res.status(400).json({ok:false,message:'Tenancy end date must be valid and cannot be before the start date.'});
+  if(!Number.isInteger(day)||day<1||day>28)return res.status(400).json({ok:false,message:'Rent due day must be between 1 and 28.'});
+  if(!Number.isSafeInteger(deposit)||deposit<0||deposit>10000000)return res.status(400).json({ok:false,message:'Enter a valid security deposit (KSh 0 to 10,000,000).'});
+  if(!phoneInput)return res.status(400).json({ok:false,message:'Enter the tenant mobile number for SMS reminders.'});
+  let phone=null;try{phone=normalizeKenyanMobile(phoneInput);}catch{return res.status(400).json({ok:false,message:'Enter a valid Kenyan tenant mobile number for SMS reminders.'});}
+  if(email&&!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))return res.status(400).json({ok:false,message:'Enter a valid tenant email address.'});
   const client=await pool.connect();let l,previousLoginDisabled=false,temporaryCredentials=null,unitId=propertyUnitId;
   try{await client.query('BEGIN');
    const policy=(await client.query("SELECT notice_period_months,renewal_term_months,deposit_refund_days,deposit_policy_text,renewal_policy_text,terms_approved_at FROM rent_settings WHERE singleton=true")).rows[0]||{};
