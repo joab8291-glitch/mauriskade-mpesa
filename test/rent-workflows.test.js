@@ -905,3 +905,33 @@ test('rent admin inline JavaScript parses without syntax errors', () => {
   assert.ok(scripts.length > 0, 'admin page should contain its inline application script');
   scripts.forEach((source, index) => new vm.Script(source, { filename: 'admin.html:inline-script-' + index }));
 });
+
+
+test('an open rent dispute holds reminders until a manager resolves it', async () => {
+  const f = await fixture();
+  try {
+    const l = await f.lease({ start: '2026-01-01' });
+    await f.query(`INSERT INTO rent_charges(lease_id,period_start,period_end,due_date,amount,charge_type)
+      VALUES($1,'2026-12-01','2026-12-31','2026-12-09',5000,'rent')`, [l.id]);
+    const opened = await f.call('POST', `/api/admin/rent/disputes/${l.id}`, {
+      description: 'Tenant disputes the outstanding rent balance',
+      amount: 5000, followUpDate: today()
+    }, 'manager', 'manager-1');
+    assert.equal(opened.statusCode, 201);
+    await runRentAutomation(f.pool, {});
+    let job = (await f.query('SELECT status,last_error FROM rent_reminder_jobs WHERE lease_id=$1',[l.id])).rows[0];
+    assert.equal(job.status, 'held');
+    assert.equal(job.last_error, 'Balance disputed');
+
+    const resolved = await f.call('PATCH', `/api/admin/rent/disputes/${opened.body.dispute.id}`, {
+      status: 'resolved', staffNote: 'Reviewed the ledger and resolved the tenant dispute'
+    }, 'manager', 'manager-1');
+    assert.equal(resolved.statusCode, 200);
+    await runRentAutomation(f.pool, {});
+    job = (await f.query('SELECT status,last_error FROM rent_reminder_jobs WHERE lease_id=$1',[l.id])).rows[0];
+    assert.equal(job.status, 'blocked_config');
+    assert.match(job.last_error, /configure opensms/i);
+  } finally {
+    await f.close();
+  }
+});
