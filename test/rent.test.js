@@ -247,7 +247,7 @@ test('rent-only tenancy cannot be reactivated over an occupied property unit', a
   };
   await handlers[0](req, res, () => {});
   assert.equal(res.statusCode, 409);
-  assert.match(res.body.message, /property unit.*overlapping/i);
+  assert.match(res.body.message, /property unit.*active tenancy/i);
   assert.ok(statements.includes('ROLLBACK'));
   assert.equal(statements.some(sql => /UPDATE users|UPDATE rent_leases/.test(sql)), false);
 });
