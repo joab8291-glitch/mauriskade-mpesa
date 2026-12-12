@@ -905,3 +905,58 @@ test('rent admin inline JavaScript parses without syntax errors', () => {
   assert.ok(scripts.length > 0, 'admin page should contain its inline application script');
   scripts.forEach((source, index) => new vm.Script(source, { filename: 'admin.html:inline-script-' + index }));
 });
+
+
+test('future tenancy can be scheduled after the current lease ends but overlapping dates remain blocked', async () => {
+  const f = await fixture();
+  try {
+    const current = await f.lease({ start: '2026-11-01' });
+    const property = (await f.query("INSERT INTO properties(name,address) VALUES('Future Schedule Test','Test address') RETURNING id")).rows[0];
+    const unit = (await f.query("INSERT INTO property_units(property_id,meter_code,unit_label) VALUES($1,$2,'A1') RETURNING id",[property.id,current.meter_code])).rows[0];
+    await f.query("UPDATE rent_leases SET property_unit_id=$2,end_date='2026-12-20' WHERE id=$1",[current.id,unit.id]);
+
+    const routes = {};
+    const app = {
+      get: (path, ...handlers) => { routes['GET ' + path] = handlers; },
+      post: (path, ...handlers) => { routes['POST ' + path] = handlers; },
+      patch: (path, ...handlers) => { routes['PATCH ' + path] = handlers; }
+    };
+    registerRentRoutes({
+      app, pool: f.pool, requireUser: (_req, _res, next) => next(),
+      requireReady: (_req, _res, next) => next(), normPhone: () => null,
+      darajaPost: async () => ({}), payLimit: null, mpesaShortcode: '000000',
+      callbackBaseUrl: 'https://example.invalid', callbackSecret: 'test'
+    });
+    const create = async body => {
+      const res = {
+        statusCode: 200, body: null,
+        status(code) { this.statusCode = code; return this; },
+        json(value) { this.body = value; return this; }
+      };
+      await routes['POST /api/admin/rent/leases'][0]({
+        body,
+        adminActor: { id: 'owner', username: 'owner', displayName: 'Owner', role: 'owner', source: 'legacy_key' }
+      },res,()=>{});
+      return res;
+    };
+    const future = await create({
+      meterCode: current.meter_code, propertyUnitId: unit.id, tenantName: 'Future Tenant',
+      unitLabel: 'A1', rentAccountRef: 'RENT-FUTURE1', rentAmount: 5000,
+      billingFrequency: 'monthly', startDate: '2026-12-21', endDate: '2027-12-20',
+      dueDay: 1, securityDeposit: 0
+    });
+    assert.equal(future.statusCode, 200, JSON.stringify(future.body));
+    assert.equal(future.body.lease.start_date, '2026-12-21');
+
+    const overlap = await create({
+      meterCode: current.meter_code, propertyUnitId: unit.id, tenantName: 'Overlapping Tenant',
+      unitLabel: 'A1', rentAccountRef: 'RENT-FUTURE2', rentAmount: 5000,
+      billingFrequency: 'monthly', startDate: '2026-12-20', endDate: '2027-12-19',
+      dueDay: 1, securityDeposit: 0
+    });
+    assert.equal(overlap.statusCode, 409);
+    assert.match(overlap.body.message, /overlapping the requested dates/i);
+  } finally {
+    await f.close();
+  }
+});
