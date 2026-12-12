@@ -166,8 +166,9 @@ function makeOfficialRentReceiptPdf(d) {
    while(pos+12<=png.length){const n=png.readUInt32BE(pos),type=png.toString('ascii',pos+4,pos+8),data=png.subarray(pos+8,pos+8+n);if(type==='IHDR'){width=data.readUInt32BE(0);height=data.readUInt32BE(4);bitDepth=data[8];colorType=data[9];}else if(type==='PLTE')palette=data;else if(type==='IDAT')parts.push(data);else if(type==='IEND')break;pos+=12+n;}
    if(width===900&&height===600&&colorType===3&&[1,2,4,8].includes(bitDepth)&&palette&&parts.length)templateImage={width,height,bitDepth,palette,imageData:Buffer.concat(parts)};
   }
- }catch(e){console.error('Receipt template asset could not be loaded:',e.message);}
- const usingTemplate=!!templateImage;
+ }catch(e){throw new Error('Official Mauriskade receipt artwork could not be loaded: '+e.message);}
+ if(!templateImage)throw new Error('Official Mauriskade receipt artwork is missing or unsupported. Refusing to issue a generic receipt.');
+ const usingTemplate=true;
  const templateLabels=new Set(['MAURISKADE APARTMENTS','P.O BOX 1556 - 00200 NAIROBI, KENYA','TEL. 0722840713  |  0707373889','PAYMENT RECEIPT','Receipt no.','Received from: Mr/Ms.','House No.','Being payment of:','(tick as appropriate)','Monthly Rent','Water bill/deposit','Rent deposit','Garbage fees','Security fees','Total amount received in words:','Total amount in figures','Payment method:','M-Pesa/Airtel money','Bank deposit','Others (specify)','Code:','Ref:','Rental period:','Date paid:','Balance due (Ksh):','Landlord/Agent signature:','Note: cash payments not accepted','With thanks']);
  const clean=v=>String(v??'').normalize('NFKD').replace(/[^\x20-\x7E]/g,' ').replace(/\\/g,'\\\\').replace(/\(/g,'\\(').replace(/\)/g,'\\)');
  const txt=(v,x,y,size=17,bold=false,color=[.12,.12,.14])=>{
