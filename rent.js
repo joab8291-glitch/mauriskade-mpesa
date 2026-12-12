@@ -135,9 +135,29 @@ function makeReceiptPdf(lines) {
  return Buffer.from(pdf,'binary');
 }
 async function processRentStkCallback(pool,checkoutId,cb,issueWaterToken){
- const combined=(await pool.query('SELECT * FROM combined_payments WHERE checkout_request_id=$1',[checkoutId])).rows[0];
+ const items=Object.fromEntries(((cb.CallbackMetadata||{}).Item||[]).map(x=>[x.Name,x.Value]));
+ let combined=(await pool.query('SELECT * FROM combined_payments WHERE checkout_request_id=$1',[checkoutId])).rows[0];
+ // Safaricom can call back before the STK response handler persists CheckoutRequestID.
+ // Adopt only a single unambiguous pending combined request with the same normalized phone and exact total.
+ if(!combined&&items.PhoneNumber!=null&&Number.isSafeInteger(Number(items.Amount))){
+  const candidates=(await pool.query(`SELECT id FROM combined_payments WHERE status='pending' AND checkout_request_id IS NULL AND phone=$1 AND total_amount=$2 AND created_at>now()-interval '2 minutes' ORDER BY created_at DESC LIMIT 2`,[String(items.PhoneNumber),Number(items.Amount)])).rows;
+  if(candidates.length===1){
+   const adopt=await pool.connect();
+   try{
+    await adopt.query('BEGIN');
+    const locked=(await adopt.query('SELECT * FROM combined_payments WHERE id=$1 FOR UPDATE',[candidates[0].id])).rows[0];
+    if(locked&&locked.status==='pending'&&!locked.checkout_request_id&&Number(locked.total_amount)===Number(items.Amount)&&String(locked.phone)===String(items.PhoneNumber)){
+     await adopt.query('UPDATE combined_payments SET checkout_request_id=$2,merchant_request_id=$3,updated_at=now() WHERE id=$1',[locked.id,checkoutId,cb.MerchantRequestID||null]);
+     await adopt.query('UPDATE rent_payments SET checkout_request_id=$2,merchant_request_id=$3,updated_at=now() WHERE id=$1 AND combined_payment_id=$4',[locked.rent_payment_id,checkoutId,cb.MerchantRequestID||null,locked.id]);
+     await adopt.query('UPDATE transactions SET checkout_request_id=$2,merchant_request_id=$3,updated_at=now() WHERE id=$1 AND combined_payment_id=$4',[locked.water_transaction_id,checkoutId,cb.MerchantRequestID||null,locked.id]);
+    }
+    await adopt.query('COMMIT');
+   }catch(e){await adopt.query('ROLLBACK').catch(()=>{});throw e;}finally{adopt.release();}
+   combined=(await pool.query('SELECT * FROM combined_payments WHERE checkout_request_id=$1',[checkoutId])).rows[0];
+  }
+ }
  if(combined){
-  const code=Number(cb.ResultCode),items=Object.fromEntries(((cb.CallbackMetadata||{}).Item||[]).map(x=>[x.Name,x.Value])),paid=Number(items.Amount),receipt=items.MpesaReceiptNumber?String(items.MpesaReceiptNumber):null;
+  const code=Number(cb.ResultCode),paid=Number(items.Amount),receipt=items.MpesaReceiptNumber?String(items.MpesaReceiptNumber):null;
   const client=await pool.connect();let waterId=null,leaseId=null,confirmed=false;
   try{
    await client.query('BEGIN');
@@ -167,7 +187,7 @@ async function processRentStkCallback(pool,checkoutId,cb,issueWaterToken){
  }
  const p=(await pool.query('SELECT * FROM rent_payments WHERE checkout_request_id=$1',[checkoutId])).rows[0];if(!p)return false;
  if(Number(cb.ResultCode)!==0){await pool.query("UPDATE rent_payments SET status='failed',raw_payload=$2,notes=$3,updated_at=now() WHERE id=$1 AND status='pending'",[p.id,JSON.stringify(cb),cb.ResultDesc||'M-Pesa payment failed']);return true;}
- const items=Object.fromEntries(((cb.CallbackMetadata||{}).Item||[]).map(x=>[x.Name,x.Value])),amount=Number(items.Amount),receipt=items.MpesaReceiptNumber?String(items.MpesaReceiptNumber):null;
+ const amount=Number(items.Amount),receipt=items.MpesaReceiptNumber?String(items.MpesaReceiptNumber):null;
  if(amount!==Number(p.amount)||!receipt){await pool.query("UPDATE rent_payments SET status='review',requested_amount=COALESCE(requested_amount,amount),amount=CASE WHEN $4::int IS NOT NULL THEN $4 ELSE amount END,mpesa_receipt=COALESCE(mpesa_receipt,$2),raw_payload=$3,notes=$5,updated_at=now() WHERE id=$1",[p.id,receipt,JSON.stringify(cb),Number.isFinite(amount)?amount:null,'M-Pesa amount/receipt mismatch; requested KSh '+p.amount+', callback amount '+(Number.isFinite(amount)?amount:'unknown')+'. Verify before allocating.']);return true;}
  await pool.query("UPDATE rent_payments SET status='confirmed',transaction_time=now(),mpesa_receipt=$2,payer_phone=COALESCE($3,payer_phone),raw_payload=$4,updated_at=now() WHERE id=$1 AND status='pending'",[p.id,receipt,items.PhoneNumber?String(items.PhoneNumber):null,JSON.stringify(cb)]);
  await allocateRentPayment(pool,p.id);await createReceipt(pool,p.id);return true;
