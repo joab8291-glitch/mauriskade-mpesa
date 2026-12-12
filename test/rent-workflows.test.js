@@ -28,6 +28,7 @@ async function fixture(env = {}) {
     patch: (p, ...h) => routes['PATCH ' + p] = h,
   };
   registerRentWorkflowRoutes({ app, pool, env });
+  const registerCoreRentRoutes=()=>registerRentRoutes({app,pool,requireUser:(_req,_res,next)=>next(),requireReady:(_req,_res,next)=>next(),normPhone:()=>null,darajaPost:async()=>({}),payLimit:null,mpesaShortcode:'000000',callbackBaseUrl:'https://example.invalid',callbackSecret:'test'});
   async function call(method, url, body = {}, role = 'manager', id = 'manager-1', headers = {}, assignedPropertyIds = []) {
     const [pathname, search=''] = url.split('?');
     const query = Object.fromEntries(new URLSearchParams(search));
@@ -57,7 +58,7 @@ async function fixture(env = {}) {
     return (await query(`INSERT INTO rent_leases(meter_code,tenant_name,unit_label,rent_account_ref,rent_amount,billing_frequency,start_date,due_day,security_deposit)
       VALUES($1,$2,$3,$4,$5,'monthly',$6::date,1,$7) RETURNING *`, [meter, tenant, unit, ref, rent, start, deposit])).rows[0];
   }
-  return { db, pool, query, call, lease, close: () => db.close() };
+  return { db, pool, query, call, lease, registerCoreRentRoutes, close: () => db.close() };
 }
 
 test('CSV statement parser handles quoted fields and rejects malformed dates', () => {
@@ -541,6 +542,61 @@ test('standalone property units support meterless rent tenancies and tenant logi
     assert.ok((await f.query('SELECT count(*)::int n FROM rent_charges WHERE lease_id=$1', [lease.id])).rows[0].n > 0);
     await assert.rejects(() => f.query("INSERT INTO users(meter_code,username,password_hash) VALUES(NULL,'INVALID-NO-LEASE','scrypt$test$hash')"), /users_customer_identity_check/);
     await assert.rejects(() => f.query("INSERT INTO rent_leases(meter_code,tenant_name,unit_label,rent_account_ref,rent_amount,billing_frequency,start_date,due_day,property_unit_id) VALUES(NULL,'Second Tenant','Shop 01','RENT-SHOP2',10000,'monthly',$1::date,1,$2)", [today(), unit.id]), /rent_leases_active_property_unit_uidx/);
+  } finally { await f.close(); }
+});
+
+test('tenancy creation inherits the registered unit meter when the form omits it', async () => {
+  const f=await fixture();
+  try {
+    f.registerCoreRentRoutes();
+    const property=(await f.query("INSERT INTO properties(name) VALUES('Meter Mapping Property') RETURNING id",[])).rows[0];
+    await f.query("INSERT INTO meters(meter_code,tenant_name,flat,phone) VALUES('UNIT-METER-7','Previous Tenant','U-07','254700000001')",[]);
+    const unit=(await f.query("INSERT INTO property_units(property_id,meter_code,unit_label) VALUES($1,'UNIT-METER-7','U-07') RETURNING id",[property.id])).rows[0];
+    const r=await f.call('POST','/api/admin/rent/leases',{
+      propertyUnitId:unit.id,tenantName:'New Tenant',unitLabel:'U-07',rentAccountRef:'RENT-UNIT07',
+      rentAmount:7000,billingFrequency:'monthly',startDate:today(),dueDay:1,tenantPhone:'07000000002'
+    },'manager','unit-meter-manager');
+    assert.equal(r.statusCode,200,JSON.stringify(r.body));
+    assert.equal(r.body.lease.meter_code,'UNIT-METER-7');
+    assert.equal(r.body.temporaryCredentials.username,'RENT-UNIT07');
+    const user=(await f.query("SELECT meter_code,rent_lease_id,disabled FROM users WHERE username='RENT-UNIT07'",[])).rows[0];
+    assert.equal(user.meter_code,'UNIT-METER-7');
+    assert.equal(user.rent_lease_id,r.body.lease.id);
+    assert.equal(user.disabled,false);
+  } finally { await f.close(); }
+});
+
+test('rent reconciliation only accepts unresolved payments and protects receipt history across ledgers', async () => {
+  const f=await fixture();
+  try {
+    f.registerCoreRentRoutes();
+    const l=await f.lease({meter:'RECON-METER-1',ref:'RENT-RECON1'});
+    await f.query("INSERT INTO transactions(meter_number,phone,amount,status,mpesa_receipt) VALUES('RECON-METER-1','254700000001',5000,'PAID','WATERREC001')",[]);
+    const payment=(await f.query("INSERT INTO rent_payments(lease_id,rent_account_ref,payer_phone,amount,method,status) VALUES($1,$2,'254700000001',5000,'mpesa_stk','review') RETURNING id",[l.id,l.rent_account_ref])).rows[0];
+    const collision=await f.call('POST','/api/admin/rent/payments/'+payment.id+'/reconcile',{
+      rentAccountRef:l.rent_account_ref,verificationNote:'Checked Safaricom statement and confirmed receipt.',
+      mpesaReceipt:'WATERREC001',verifiedAmount:5000
+    },'finance','finance-reviewer');
+    assert.equal(collision.statusCode,409);
+    assert.equal((await f.query('SELECT status,mpesa_receipt FROM rent_payments WHERE id=$1',[payment.id])).rows[0].status,'review');
+
+    const accepted=await f.call('POST','/api/admin/rent/payments/'+payment.id+'/reconcile',{
+      rentAccountRef:l.rent_account_ref,verificationNote:'Checked Safaricom statement and confirmed receipt.',
+      mpesaReceipt:'RENTREC001',verifiedAmount:5000
+    },'finance','finance-reviewer');
+    assert.equal(accepted.statusCode,200,JSON.stringify(accepted.body));
+    const saved=(await f.query('SELECT status,mpesa_receipt FROM rent_payments WHERE id=$1',[payment.id])).rows[0];
+    assert.equal(saved.mpesa_receipt,'RENTREC001');
+    assert.ok(['allocated','confirmed'].includes(saved.status));
+    assert.equal((await f.query('SELECT count(*)::int n FROM rent_receipts WHERE payment_id=$1',[payment.id])).rows[0].n,1);
+
+    const replay=await f.call('POST','/api/admin/rent/payments/'+payment.id+'/reconcile',{
+      rentAccountRef:l.rent_account_ref,verificationNote:'Attempted to replace an already verified receipt.',
+      mpesaReceipt:'RENTREC002',verifiedAmount:5000
+    },'finance','finance-reviewer');
+    assert.equal(replay.statusCode,409);
+    assert.equal((await f.query('SELECT mpesa_receipt FROM rent_payments WHERE id=$1',[payment.id])).rows[0].mpesa_receipt,'RENTREC001');
+    assert.equal((await f.query('SELECT count(*)::int n FROM rent_receipts WHERE payment_id=$1',[payment.id])).rows[0].n,1);
   } finally { await f.close(); }
 });
 
