@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { PGlite } = require('@electric-sql/pglite');
 const { registerRentWorkflowRoutes, runRentAutomation, parseCsv, csvDate } = require('../rent-workflows');
-const { createReceipt, generateCharges } = require('../rent');
+const { createReceipt, generateCharges, registerRentRoutes } = require('../rent');
 const { staffRouteAllowed } = require('../staff-permissions');
 
 const schema = fs.readFileSync(path.join(__dirname, '..', 'schema.sql'), 'utf8');
@@ -787,6 +787,68 @@ test('failed final-settlement approval creation rolls back lease end date and ge
     assert.equal(Number((await f.query('SELECT count(*)::int n FROM rent_settlements WHERE lease_id=$1', [l.id])).rows[0].n), 0);
     assert.equal(Number((await f.query('SELECT count(*)::int n FROM rent_charges WHERE lease_id=$1', [l.id])).rows[0].n), 0,
       'charges generated during a failed preparation must roll back with the settlement');
+  } finally {
+    await f.close();
+  }
+});
+
+
+test('tenant and CSV rent statements reconcile reversed payments and rent-to-internet transfers', async () => {
+  const f = await fixture();
+  try {
+    const l = await f.lease({ start: '2026-10-01' });
+    const charge = (await f.query(`INSERT INTO rent_charges(lease_id,period_start,period_end,due_date,amount,charge_type)
+      VALUES($1,'2026-11-01','2026-11-30','2026-11-01',1000,'rent') RETURNING id`, [l.id])).rows[0];
+    const payment = (await f.query(`INSERT INTO rent_payments(lease_id,rent_account_ref,amount,method,status,transaction_time,external_reference)
+      VALUES($1,$2,1000,'manual','reversed','2026-11-05','MANUAL-REVERSED-1') RETURNING id`, [l.id,l.rent_account_ref])).rows[0];
+    await f.query('INSERT INTO rent_allocations(payment_id,charge_id,amount,reversed_at) VALUES($1,$2,1000,now())', [payment.id,charge.id]);
+    const approval = (await f.query(`INSERT INTO rent_approvals(action_type,lease_id,reason,requested_by,requested_by_name,requested_by_role,status)
+      VALUES('rent_to_internet',$1,'Approved internet reallocation','manager-1','Manager','manager','approved') RETURNING id`, [l.id])).rows[0];
+    await f.query(`INSERT INTO rent_service_reallocations(lease_id,direction,amount,approval_id,note,created_by,created_at)
+      VALUES($1,'rent_to_internet',200,$2,'Approved transfer to internet','manager-1','2026-11-10T10:00:00Z')`, [l.id,approval.id]);
+
+    const routes = {};
+    const app = {
+      get: (path, ...handlers) => { routes['GET ' + path] = handlers; },
+      post: (path, ...handlers) => { routes['POST ' + path] = handlers; },
+      patch: (path, ...handlers) => { routes['PATCH ' + path] = handlers; }
+    };
+    registerRentRoutes({
+      app, pool: f.pool, requireUser: (_req, _res, next) => next(),
+      requireReady: (_req, _res, next) => next(), normPhone: () => null,
+      darajaPost: async () => ({}), payLimit: null, mpesaShortcode: '000000',
+      callbackBaseUrl: 'https://example.invalid', callbackSecret: 'test'
+    });
+    const invoke = async (key, req) => {
+      const handlers = routes[key];
+      assert.ok(handlers, 'expected route ' + key);
+      const res = {
+        statusCode: 200, body: null, headers: {},
+        status(code) { this.statusCode = code; return this; },
+        json(body) { this.body = body; return this; },
+        send(body) { this.body = body; return this; },
+        setHeader(name, value) { this.headers[name] = value; }
+      };
+      let index = 0;
+      const next = async () => { const handler = handlers[index++]; if (handler) await handler(req,res,next); };
+      await next();
+      return res;
+    };
+    const statement = await invoke('GET /api/me/rent/statement', {
+      user: { rent_lease_id: l.id, meter_code: null }, params: {}, query: {}
+    });
+    assert.equal(statement.statusCode, 200);
+    assert.equal(statement.body.balance, 1200,
+      'reversed payment must net to zero and the rent-to-internet transfer must remain a rent debit');
+    assert.ok(statement.body.entries.some(x => String(x.description).includes('Payment reversal')));
+
+    const csv = await invoke('GET /api/admin/rent/reports/export', {
+      adminActor: { id: 'owner', role: 'owner', displayName: 'Owner' },
+      params: {}, query: { type: 'statements', leaseId: l.id, from: '2026-12-01', to: '2026-12-12' }
+    });
+    assert.equal(csv.statusCode, 200);
+    assert.match(String(csv.body), /Opening balance KSh,1200/);
+    assert.match(String(csv.body), /Closing balance KSh,1200/);
   } finally {
     await f.close();
   }
