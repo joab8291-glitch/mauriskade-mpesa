@@ -853,3 +853,28 @@ test('tenant and CSV rent statements reconcile reversed payments and rent-to-int
     await f.close();
   }
 });
+
+
+test('manager can requeue an insufficient-balance reminder after provider top-up', async () => {
+  const f = await fixture();
+  try {
+    const l = await f.lease();
+    const charge = (await f.query(`INSERT INTO rent_charges(lease_id,period_start,period_end,due_date,amount,charge_type)
+      VALUES($1,$2,$2,$2,1000,'rent') RETURNING id`, [l.id,today()])).rows[0];
+    const failed = (await f.query(`INSERT INTO rent_reminder_jobs(lease_id,charge_id,reminder_type,channel,scheduled_for,status,attempts,last_error)
+      VALUES($1,$2,'overdue_3','sms',$3,'failed',4,'There is not enough balance available to send this message.') RETURNING id`, [l.id,charge.id,today()])).rows[0];
+    const r = await f.call('POST', `/api/admin/rent/reminders/${failed.id}/retry`, {}, 'manager', 'manager-1');
+    assert.equal(r.statusCode, 200);
+    assert.equal(r.body.item.status, 'queued');
+    assert.equal(r.body.item.attempts, 0);
+    assert.equal(r.body.item.last_error, null);
+
+    const blocked = (await f.query(`INSERT INTO rent_reminder_jobs(lease_id,charge_id,reminder_type,channel,scheduled_for,status,attempts,last_error)
+      VALUES($1,$2,'overdue_7','sms',$3,'failed',4,'Provider returned HTTP 503') RETURNING id`, [l.id,charge.id,today()])).rows[0];
+    const denied = await f.call('POST', `/api/admin/rent/reminders/${blocked.id}/retry`, {}, 'manager', 'manager-1');
+    assert.equal(denied.statusCode, 409);
+    assert.equal((await f.query('SELECT status,attempts FROM rent_reminder_jobs WHERE id=$1',[blocked.id])).rows[0].status,'failed');
+  } finally {
+    await f.close();
+  }
+});
