@@ -416,6 +416,8 @@ function registerRentRoutes({app,pool,requireUser,requireReady,normPhone,darajaP
   const client=await pool.connect();let loginDisabled=false;
   try{await client.query('BEGIN');
    const old=(await client.query('SELECT * FROM rent_leases WHERE id=$1 FOR UPDATE',[req.params.id])).rows[0];if(!old){await client.query('ROLLBACK');return res.status(404).json({ok:false,message:'Tenancy not found.'});}
+   // A rent-only login is keyed by the tenancy rent reference. Editing the tenant or reference in place would leave the former tenant's login/session active or the username stale. Require a transfer/new tenancy so credentials are rotated and old sessions are revoked.
+   if(!old.meter_code&&(tenant!==old.tenant_name||ref!==old.rent_account_ref)){await client.query('ROLLBACK');return res.status(409).json({ok:false,message:'For a rent-only tenancy, changing the tenant or rent account reference requires a new tenancy/transfer so the previous login is revoked and fresh credentials are issued.'});}
    const noticePolicy=(await client.query('SELECT notice_period_months FROM rent_settings WHERE singleton=true')).rows[0]||{notice_period_months:1};
    const minimumNoticeEnd=noticeDate?iso(addMonths(noticeDate,Number(noticePolicy.notice_period_months)||1)):null;
    const noticeEndDate=noticeDate?(requestedNoticeEnd||minimumNoticeEnd):null;
