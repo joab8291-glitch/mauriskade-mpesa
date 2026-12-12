@@ -52,3 +52,9 @@ test('tenant portal displays durable references and asks for receipt plus paymen
   assert.match(html, /Submit receipt for verification/);
   assert.match(html, /paymentReference:\$\('#rentMissingReference'\)\.value/);
 });
+
+
+test('late receipt enrichment for an STK-query-confirmed combined payment also resolves the tenant receipt report', () => {
+  assert.match(rent, /Automatically matched to verified late STK callback/);
+  assert.ok(rent.indexOf('queryConfirmedAwaitingReceipt') < rent.indexOf('Automatically matched to verified late STK callback'));
+});
