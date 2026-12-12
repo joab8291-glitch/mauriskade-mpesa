@@ -587,7 +587,7 @@ table{font-variant-numeric:tabular-nums}
   </div>
   <div class="badge-wrap" id="meterBadge" hidden>
     <div class="meter-badge">
-      <small>Water account reference</small>
+      <small id="whoAccountLabel">Account reference</small>
       <div class="code"><span id="whoMeter"></span><span class="live" title="Signed in" aria-hidden="true"></span></div>
     </div>
   </div>
@@ -603,17 +603,17 @@ table{font-variant-numeric:tabular-nums}
   <section class="portal-overview" id="portal-overview" hidden>
     <div class="portal-welcome"><div><span class="portal-eyebrow">YOUR MAURISKADE ACCOUNT</span><h1>Welcome back, <span id="portalTenantName">Tenant</span></h1></div><span class="portal-welcome-mark"><svg class="ico"><use href="#i-drop"/></svg></span></div>
     <div class="portal-overview-grid">
-      <article class="portal-stat"><span class="portal-stat-icon aqua"><svg class="ico"><use href="#i-drop"/></svg></span><span>Water issued this month</span><strong id="portalWaterUsage">—</strong><small id="portalWaterMeter">Your water meter</small><button type="button" data-go-tab="water">Top up water →</button></article>
+      <article class="portal-stat" id="portalOverviewWaterStat"><span class="portal-stat-icon aqua"><svg class="ico"><use href="#i-drop"/></svg></span><span>Water issued this month</span><strong id="portalWaterUsage">—</strong><small id="portalWaterMeter">Your water meter</small><button type="button" data-go-tab="water">Top up water →</button></article>
       <article class="portal-stat" id="portalRentStat" hidden><span class="portal-stat-icon violet"><svg class="ico"><use href="#p-building"/></svg></span><span>Rent outstanding</span><strong id="portalRentBalance">—</strong><small id="portalRentFrequency">Your rent account</small><button type="button" data-go-tab="rent">View rent account →</button></article>
       <article class="portal-stat"><span class="portal-stat-icon green"><svg class="ico"><use href="#p-receipt"/></svg></span><span>Water payment records</span><strong id="portalWaterPayments">—</strong><small>Top-ups in your account</small><button type="button" data-go-tab="payments">View payment history →</button></article>
       <article class="portal-stat" id="portalAgreementStat" hidden><span class="portal-stat-icon amber"><svg class="ico"><use href="#p-file"/></svg></span><span>Tenancy agreement</span><strong id="portalAgreementAvailability">Not issued</strong><small>Latest issued agreement</small><button type="button" data-go-tab="agreement">View agreement →</button></article>
     </div>
     <div class="portal-quick-grid">
-      <button type="button" class="portal-quick" data-go-tab="water"><span><svg class="ico"><use href="#i-drop"/></svg></span><b>Top up water</b><small>Pay with M-Pesa and receive your token</small><i>→</i></button>
+      <button type="button" class="portal-quick" data-go-tab="water" id="portalWaterQuick"><span><svg class="ico"><use href="#i-drop"/></svg></span><b>Top up water</b><small>Pay with M-Pesa and receive your token</small><i>→</i></button>
       <button type="button" class="portal-quick" data-go-tab="rent" id="portalRentQuick" hidden><span><svg class="ico"><use href="#p-building"/></svg></span><b>Pay rent</b><small>Check your balance and rent schedule</small><i>→</i></button>
       <button type="button" class="portal-quick" data-go-tab="payments"><span><svg class="ico"><use href="#p-receipt"/></svg></span><b>Payment history</b><small>View and download available receipts</small><i>→</i></button>
     </div>
-    <div class="portal-notice"><svg class="ico"><use href="#p-file"/></svg><div><b>Keep rent and water payments separate</b></div></div>
+    <div class="portal-notice"><svg class="ico"><use href="#p-file"/></svg><div><b>Pay services separately or combine rent and water in one M-Pesa payment.</b></div></div>
   </section>
   <noscript></noscript>
 
@@ -720,6 +720,17 @@ table{font-variant-numeric:tabular-nums}
           
           <button class="btn green" id="rentPayBtn" type="submit">Pay rent with M-Pesa</button><p class="msg" id="rentPayMsg" role="alert"></p>
         </form>
+        <section id="combinedPaymentWrap" class="notice" hidden style="margin-top:16px">
+          <h3 style="margin:0 0 8px">Pay rent and water together</h3>
+          <p style="margin:0 0 12px">One M-Pesa prompt will settle the rent and water amounts separately. You will receive one combined receipt.</p>
+          <form id="combinedPayForm" novalidate>
+            <div class="field"><label for="combinedRentAmount">Rent amount (KSh)</label><input id="combinedRentAmount" type="number" min="1" step="1" required placeholder="Enter rent amount"></div>
+            <div class="field"><label for="combinedWaterAmount">Water top-up (KSh)</label><input id="combinedWaterAmount" type="number" min="60" max="20000" step="1" required placeholder="Minimum KSh 60"></div>
+            <div class="field"><label for="combinedPhone">M-Pesa phone number</label><input id="combinedPhone" type="tel" inputmode="tel" required placeholder="0712 345 678"></div>
+            <div class="field"><label>Combined total</label><strong id="combinedTotal">KSh 0</strong></div>
+            <button class="btn green" id="combinedPayBtn" type="submit">Pay rent + water together</button><p class="msg" id="combinedPayMsg" role="status"></p>
+          </form>
+        </section>
         <h3 style="margin-top:22px">Rent schedule</h3>
         <div class="table-wrap"><table><thead><tr><th>Period</th><th>Due date</th><th>Rent</th><th>Paid</th><th>Balance</th></tr></thead><tbody id="rentChargeRows"><tr><td colspan="5">Loading…</td></tr></tbody></table></div>
         <h3 style="margin-top:22px">Rent payment history and receipts</h3>
@@ -793,7 +804,7 @@ table{font-variant-numeric:tabular-nums}
   </section>
   <section class="card portal-extra wide" id="portal-payments" hidden><div class="card-head"><h2>Payments &amp; receipts</h2></div><div class="card-body">
     
-    <h3>Water top-ups</h3><div class="table-wrap"><table><thead><tr><th>Date</th><th>Amount</th><th>Volume</th><th>M-Pesa receipt</th><th>Token</th><th>Receipt</th></tr></thead><tbody id="portalWaterHistory"><tr><td colspan="6">Loading…</td></tr></tbody></table></div>
+    <section id="portalWaterHistoryWrap"><h3>Water top-ups</h3><div class="table-wrap"><table><thead><tr><th>Date</th><th>Amount</th><th>Volume</th><th>M-Pesa receipt</th><th>Token</th><th>Receipt</th></tr></thead><tbody id="portalWaterHistory"><tr><td colspan="6">Loading…</td></tr></tbody></table></div></section>
     <section id="portalRentHistoryWrap" hidden><h3 style="margin-top:24px">Rent payments</h3><div class="table-wrap"><table><thead><tr><th>Date</th><th>Amount</th><th>Status</th><th>M-Pesa receipt</th><th>Receipt</th></tr></thead><tbody id="portalRentHistory"><tr><td colspan="5">Loading…</td></tr></tbody></table></div></section>
   </div></section>
   <section class="card portal-extra wide" id="portal-agreement" hidden><div class="card-head"><h2>Tenancy agreement</h2></div><div class="card-body"><p class="notice" id="portalAgreementEmpty" hidden>No tenancy agreement has been uploaded to your account yet. Please contact the property office.</p><div class="agreement-meta" id="portalAgreementMeta"></div><div class="agreement-file-actions" id="portalAgreementFileActions" hidden><a class="btn" id="portalAgreementOpen" href="/api/me/rent/agreement/file" target="_blank" rel="noopener">View agreement</a><a class="btn secondary" id="portalAgreementDownload" href="/api/me/rent/agreement/file" download>Download copy</a></div></div></section>
@@ -923,7 +934,8 @@ document.addEventListener('click',function(event){const button=event.target.clos
   });
 
   function setWho() {
-    $('#whoMeter').textContent = me.waterAccountRef || me.meterCode || me.rentAccountRef || 'Rent account';
+    $('#whoMeter').textContent = me.waterAccountRef || me.meterCode || me.rentAccountRef || 'Account';
+    $('#whoAccountLabel').textContent = me.hasWater ? 'Water account reference' : 'Rent account reference';
     const bits = [];
     if (me.flat) bits.push('Flat ' + me.flat);
     if (me.tenantName) bits.push(me.tenantName);
@@ -1012,12 +1024,26 @@ document.addEventListener('click',function(event){const button=event.target.clos
     setWho();
     if (me.phone && !$('#phone').value) $('#phone').value = String(me.phone).replace(/^254/, '');
     msg('#payMsg', '');
-    if(!me.rentOnly)scheduleQuote();
+    const hasRent=!!me.hasRent,hasWater=!!me.hasWater;
+    if(hasWater)scheduleQuote();
     show('pay');
     $('#portalTenantName').textContent=me.name||me.tenant_name||me.username||'Tenant';
-    if(me.rentOnly){document.querySelectorAll('[data-portal-tab="water"],[data-portal-tab="overview"]').forEach(b=>b.hidden=true);$('#view-pay').hidden=true;$('#view-help').hidden=true;$('#recent').hidden=true;setPortalTab('rent');}
-    else{document.querySelectorAll('[data-portal-tab="water"],[data-portal-tab="overview"]').forEach(b=>b.hidden=false);setPortalTab('overview');loadRecent();loadMonthlyUsage();}
-    loadRentAccount();
+    document.querySelector('[data-portal-tab="water"]').hidden=!hasWater;
+    document.querySelector('[data-portal-tab="rent"]').hidden=!hasRent;
+    document.querySelector('[data-portal-tab="agreement"]').hidden=!hasRent;
+    document.querySelector('[data-portal-tab="overview"]').hidden=!hasWater;
+    $('#portalRentQuick').hidden=!hasRent;$('#portalRentStat').hidden=!hasRent;$('#portalWaterQuick').hidden=!hasWater;
+    $('#portalAgreementStat').hidden=!hasRent;
+    $('#portalWaterHistoryWrap').hidden=!hasWater;$('#portalRentHistoryWrap').hidden=!hasRent;
+    $('#portalWaterPayments').closest('.portal-stat').hidden=!hasWater;
+    $('#portalOverviewWaterStat').hidden=!hasWater;
+    $('#view-pay').hidden=!hasWater;$('#view-help').hidden=!hasWater;
+    $('#view-rent').hidden=!hasRent;
+    $('#combinedPaymentWrap').hidden=!(hasRent&&hasWater);
+    $('#combinedPhone').value=me.phone?String(me.phone).replace(/^254/,''):'';
+    if(!hasWater){$('#recent').hidden=true;setPortalTab('rent');}
+    else{setPortalTab('overview');loadRecent();loadMonthlyUsage();}
+    if(hasRent)loadRentAccount();
   }
 
   async function loadMonthlyUsage() {
@@ -1053,7 +1079,7 @@ document.addEventListener('click',function(event){const button=event.target.clos
       $('#rentAnnualWarning').hidden=j.lease.billing_frequency!=='annually';
       if(me.phone&&!$('#rentPayPhone').value)$('#rentPayPhone').value=String(me.phone).replace(/^254/,'');
       $('#rentChargeRows').innerHTML=j.charges.map(c=>'<tr><td>'+dateOf(c.period_start)+' – '+dateOf(c.period_end)+'</td><td>'+dateOf(c.due_date)+'</td><td>KSh '+fmt(c.amount)+'</td><td>KSh '+fmt(c.paid)+'</td><td>KSh '+fmt(c.balance)+'</td></tr>').join('')||'<tr><td colspan="5">No rent charges yet.</td></tr>';
-      $('#rentPaymentRows').innerHTML=j.payments.map(p=>'<tr><td>'+dateOf(p.created_at)+'</td><td>KSh '+fmt(p.amount)+'</td><td>'+escRent(p.status)+'</td><td>'+escRent(p.mpesa_receipt||p.external_reference||'—')+'</td><td>'+(p.receipt_id?'<a href="/api/me/rent/receipt/'+encodeURIComponent(p.receipt_id)+'">Download</a>':'—')+'</td></tr>').join('')||'<tr><td colspan="5">No rent payments yet.</td></tr>';
+      $('#rentPaymentRows').innerHTML=j.payments.map(p=>'<tr><td>'+dateOf(p.created_at)+'</td><td>KSh '+fmt(p.combined_total_amount||p.amount)+(Number(p.combined_water_amount||0)>0?'<br><small>Rent '+fmt(p.amount)+' + Water '+fmt(p.combined_water_amount)+'</small>':'')+'</td><td>'+escRent(p.status)+'</td><td>'+escRent(p.mpesa_receipt||p.external_reference||'—')+'</td><td>'+(p.receipt_id?'<a href="/api/me/rent/receipt/'+encodeURIComponent(p.receipt_id)+'">Download</a>':'—')+'</td></tr>').join('')||'<tr><td colspan="5">No rent payments yet.</td></tr>';
       try{const statement=await api('/api/me/rent/statement');$('#rentStatementRows').innerHTML=statement.entries.map(x=>'<tr><td>'+dateOf(x.date)+'</td><td>'+escRent(x.description)+'</td><td>KSh '+fmt(Math.abs(x.amount))+(Number(x.amount)<0?' credit':'')+'</td><td>KSh '+fmt(x.allocated)+'</td><td>KSh '+fmt(x.running_balance)+'</td></tr>').join('')||'<tr><td colspan=\"5\">No statement entries yet.</td></tr>';}catch(_){$('#rentStatementRows').innerHTML='<tr><td colspan=\"5\">Statement temporarily unavailable.</td></tr>';}
 
       try{const internet=await api('/api/me/rent/internet-statement');$('#tenantInternetDue').textContent='KSh '+fmt(internet.amountDue);$('#tenantInternetCredit').textContent='KSh '+fmt(internet.credit);$('#tenantInternetStatement').innerHTML=internet.entries.map(x=>'<tr><td>'+dateOf(x.date)+'</td><td>'+escRent(x.description)+'</td><td>KSh '+fmt(Math.abs(x.amount))+(Number(x.amount)<0?' credit':'')+'</td><td>KSh '+fmt(x.running_balance)+'</td></tr>').join('')||'<tr><td colspan="4">No internet service transactions yet.</td></tr>';}catch(_){$('#tenantInternetStatement').innerHTML='<tr><td colspan="4">Internet statement temporarily unavailable.</td></tr>';}
@@ -1066,7 +1092,7 @@ document.addEventListener('click',function(event){const button=event.target.clos
       $('#portalAgreementMeta').textContent=j.agreement?j.agreement.title+' · Version '+j.agreement.version+' · Issued '+dateOf(j.agreement.issued_at)+' · '+escRent(j.agreement.file_name||'Agreement file'):'';
       $('#portalAgreementOpen').href='/api/me/rent/agreement/file';
       $('#portalAgreementDownload').href='/api/me/rent/agreement/file';
-      $('#portalRentHistory').innerHTML=j.payments.map(p=>'<tr><td>'+dateOf(p.created_at)+'</td><td>KSh '+fmt(p.amount)+'</td><td>'+escRent(p.status)+'</td><td>'+escRent(p.mpesa_receipt||p.external_reference||'—')+'</td><td>'+(p.receipt_id?'<a href="/api/me/rent/receipt/'+encodeURIComponent(p.receipt_id)+'">Download receipt</a>':'—')+'</td></tr>').join('')||'<tr><td colspan="5">No rent payments yet.</td></tr>';
+      $('#portalRentHistory').innerHTML=j.payments.map(p=>'<tr><td>'+dateOf(p.created_at)+'</td><td>KSh '+fmt(p.combined_total_amount||p.amount)+(Number(p.combined_water_amount||0)>0?'<br><small>Rent '+fmt(p.amount)+' + Water '+fmt(p.combined_water_amount)+'</small>':'')+'</td><td>'+escRent(p.status)+'</td><td>'+escRent(p.mpesa_receipt||p.external_reference||'—')+'</td><td>'+(p.receipt_id?'<a href="/api/me/rent/receipt/'+encodeURIComponent(p.receipt_id)+'">Download receipt</a>':'—')+'</td></tr>').join('')||'<tr><td colspan="5">No rent payments yet.</td></tr>';
     } catch(err){panel.hidden=false;$('#rentAccountData').hidden=true;$('#rentNoAccount').hidden=false;$('#rentNoAccount').className='notice bad';$('#rentNoAccountText').textContent='We could not load your rent account just now. Your rent details have not been changed. Please retry in a moment.';$('#portalRentStat').hidden=false;$('#portalRentQuick').hidden=false;$('#portalRentBalance').textContent='—';$('#portalRentFrequency').textContent='Rent account temporarily unavailable';$('#portalAgreementStat').hidden=false;$('#portalAgreementAvailability').textContent='Unavailable';$('#portalAgreementEmpty').hidden=false;$('#portalAgreementEmpty').textContent='Your tenancy agreement could not be loaded. Please retry the rent account or contact the property office.';$('#portalAgreementMeta').hidden=true;$('#portalAgreementFileActions').hidden=true;if(err.status===401)sessionEnded();}
   }
   $('#retryRentLoad').addEventListener('click',loadRentAccount);
@@ -1078,6 +1104,37 @@ document.addEventListener('click',function(event){const button=event.target.clos
     try{const j=await post('/api/me/rent/pay',{amount,phone});msg('#rentPayMsg','Rent payment prompt sent. Approve it on your phone.');pollRentPayment(j.paymentId);}
     catch(err){msg('#rentPayMsg',err.message,true);}finally{busy(btn,false);}
   });
+  const combinedMoney=()=>{const total=(Number($('#combinedRentAmount').value)||0)+(Number($('#combinedWaterAmount').value)||0);$('#combinedTotal').textContent='KSh '+fmt(total);};
+  ['#combinedRentAmount','#combinedWaterAmount'].forEach(sel=>$(sel).addEventListener('input',combinedMoney));
+  $('#combinedPayForm').addEventListener('submit',async e=>{
+    e.preventDefault();const rentAmount=Number($('#combinedRentAmount').value),waterAmount=Number($('#combinedWaterAmount').value),phone=$('#combinedPhone').value;
+    if(!Number.isSafeInteger(rentAmount)||rentAmount<1)return msg('#combinedPayMsg','Enter a valid rent amount.',true);
+    if(!Number.isSafeInteger(waterAmount)||waterAmount<60||waterAmount>20000)return msg('#combinedPayMsg','Water amount must be between KSh 60 and KSh 20,000.',true);
+    const btn=$('#combinedPayBtn');busy(btn,true,'Sending one prompt…');
+    try{const j=await post('/api/me/rent/pay-combined',{rentAmount,waterAmount,phone});msg('#combinedPayMsg','One M-Pesa prompt sent for KSh '+fmt(rentAmount+waterAmount)+'. Approve it on your phone.');pollCombinedPayment(j.combinedPaymentId);}
+    catch(err){msg('#combinedPayMsg',err.message,true);}finally{busy(btn,false);}
+  });
+  function combinedPayMessage(text,receiptId,isErr=false,token=''){
+    const el=$('#combinedPayMsg');el.textContent=text+(token?' Water token: '+token:'');el.classList.toggle('err',!!isErr);
+    if(receiptId){const link=document.createElement('a');link.href='/api/me/rent/receipt/'+encodeURIComponent(receiptId);link.target='_blank';link.rel='noopener';link.textContent='Download combined receipt';el.append(document.createTextNode(' '),link);}
+  }
+  async function pollCombinedPayment(id){
+    const started=Date.now();let last='',refreshed=false;
+    while(Date.now()-started<240000){
+      await new Promise(resolve=>setTimeout(resolve,4000));
+      try{const j=await api('/api/me/rent/combined-payment/'+encodeURIComponent(id)),p=j.payment;
+        if(p.status==='failed'){combinedPayMessage('M-Pesa payment was not completed. You can try again.');return;}
+        if(p.status==='review'){combinedPayMessage('Payment needs verification. Do not pay again. Contact the property office with '+(p.mpesa_receipt||'the payment details')+'.',p.receipt_id,true);await loadRentAccount();return;}
+        if(p.status==='confirmed'){
+          if(p.water_status==='TOKEN_ISSUED'){combinedPayMessage('Rent KSh '+fmt(p.rent_amount)+' and water KSh '+fmt(p.water_amount)+' confirmed. Water token issued.',p.receipt_id,false,p.token||'');if(!refreshed){await loadRentAccount();refreshed=true;}return;}
+          if(p.water_status==='NEEDS_REVIEW'){combinedPayMessage('Rent payment is recorded and the water recharge needs staff verification. Do not pay again.',p.receipt_id,true);if(!refreshed){await loadRentAccount();refreshed=true;}return;}
+          last='Rent payment confirmed. Water recharge is processing; do not pay again.';
+          combinedPayMessage(last,p.receipt_id);if(!refreshed){await loadRentAccount();refreshed=true;}
+        }
+      }catch(err){if(err.status===401)return sessionEnded();}
+    }
+    combinedPayMessage(last||'The combined payment is still being confirmed. Do not retry; refresh this page shortly or contact the property office.');
+  }
   $('#rentMissingForm').addEventListener('submit',async e=>{e.preventDefault();const msg=$('#rentMissingMsg'),btn=e.target.querySelector('button[type=submit]');btn.disabled=true;msg.textContent='Submitting report…';try{await post('/api/me/rent/missing-payment',{transactionCode:$('#rentMissingCode').value,amount:$('#rentMissingAmount').value||null,description:$('#rentMissingDescription').value});msg.textContent='Report submitted. The property office will review the transaction code.';$('#rentMissingCode').value='';$('#rentMissingAmount').value='';$('#rentMissingDescription').value='';}catch(err){msg.textContent=err.message;}finally{btn.disabled=false;}});
   async function pollRentPayment(id){
     const started=Date.now();
