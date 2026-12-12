@@ -807,6 +807,12 @@ test('tenant and CSV rent statements reconcile reversed payments and rent-to-int
       VALUES('rent_to_internet',$1,'Approved internet reallocation','manager-1','Manager','manager','approved') RETURNING id`, [l.id])).rows[0];
     await f.query(`INSERT INTO rent_service_reallocations(lease_id,direction,amount,approval_id,note,created_by,created_at)
       VALUES($1,'rent_to_internet',200,$2,'Approved transfer to internet','manager-1','2026-11-10T10:00:00Z')`, [l.id,approval.id]);
+    const reverseApproval = (await f.query(`INSERT INTO rent_approvals(action_type,lease_id,reason,requested_by,requested_by_name,requested_by_role,status)
+      VALUES('internet_to_rent',$1,'Approved internet credit transfer','manager-1','Manager','manager','approved') RETURNING id`, [l.id])).rows[0];
+    await f.query(`INSERT INTO rent_payments(lease_id,rent_account_ref,amount,method,status,transaction_time,external_reference)
+      VALUES($1,$2,300,'credit_adjustment','confirmed','2026-11-11','INTERNET-CREDIT-TEST')`, [l.id,l.rent_account_ref]);
+    await f.query(`INSERT INTO rent_service_reallocations(lease_id,direction,amount,approval_id,note,created_by,created_at)
+      VALUES($1,'internet_to_rent',300,$2,'Approved transfer back to rent','manager-1','2026-11-11T10:00:00Z')`, [l.id,reverseApproval.id]);
 
     const routes = {};
     const app = {
@@ -839,17 +845,19 @@ test('tenant and CSV rent statements reconcile reversed payments and rent-to-int
       user: { rent_lease_id: l.id, meter_code: null }, params: {}, query: {}
     });
     assert.equal(statement.statusCode, 200);
-    assert.equal(statement.body.balance, 1200,
+    assert.equal(statement.body.balance, 900,
       'reversed payment must net to zero and the rent-to-internet transfer must remain a rent debit');
     assert.ok(statement.body.entries.some(x => String(x.description).includes('Payment reversal')));
+    assert.equal(statement.body.entries.some(x => String(x.description).includes('Internet credit transferred to rent')), false,
+      'the internet-to-rent payment credit must not be counted twice in the rent ledger');
 
     const csv = await invoke('GET /api/admin/rent/reports/export', {
       adminActor: { id: 'owner', role: 'owner', displayName: 'Owner' },
       params: {}, query: { type: 'statements', leaseId: l.id, from: '2026-12-01', to: '2026-12-12' }
     });
     assert.equal(csv.statusCode, 200, JSON.stringify(csv.body));
-    assert.match(String(csv.body), /\"Opening balance KSh\",\"1200\"/);
-    assert.match(String(csv.body), /\"Closing balance KSh\",\"1200\"/);
+    assert.match(String(csv.body), /\"Opening balance KSh\",\"900\"/);
+    assert.match(String(csv.body), /\"Closing balance KSh\",\"900\"/);
   } finally {
     await f.close();
   }
