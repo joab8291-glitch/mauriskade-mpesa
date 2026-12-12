@@ -477,7 +477,7 @@ async function adoptUnmatchedCallback(checkoutId, phone, amount) {
       `SELECT id FROM transactions WHERE checkout_request_id IS NULL AND phone=$1 AND amount=$2
          AND created_at > now() - interval '24 hours'
          AND (status='PENDING_PAYMENT' OR (status='FAILED' AND result_desc LIKE $3))
-       ORDER BY created_at DESC LIMIT 2 FOR UPDATE SKIP LOCKED`,
+       ORDER BY created_at DESC LIMIT 2 FOR UPDATE`,
       [phone, amount, `${UNCONFIRMED_STK}%`])).rows;
     if (candidates.length === 1) {
       const r = await client.query(
