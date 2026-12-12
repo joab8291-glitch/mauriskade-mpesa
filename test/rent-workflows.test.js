@@ -847,8 +847,8 @@ test('tenant and CSV rent statements reconcile reversed payments and rent-to-int
       params: {}, query: { type: 'statements', leaseId: l.id, from: '2026-12-01', to: '2026-12-12' }
     });
     assert.equal(csv.statusCode, 200, JSON.stringify(csv.body));
-    assert.match(String(csv.body), /Opening balance KSh,1200/);
-    assert.match(String(csv.body), /Closing balance KSh,1200/);
+    assert.match(String(csv.body), /\"Opening balance KSh\",\"1200\"/);
+    assert.match(String(csv.body), /\"Closing balance KSh\",\"1200\"/);
   } finally {
     await f.close();
   }
