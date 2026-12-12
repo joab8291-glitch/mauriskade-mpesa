@@ -102,7 +102,7 @@ The notification adapter expects the provider to return a message ID and call `/
 
 ### Known boundaries
 
-- Rent tenancies still require Hydro meter-backed customer login identities. Property/unit registry supports non-metered unit records, but independent non-metered tenant accounts are not yet supported.
+- Tenancies can be created for units with or without Hydro meters. Meterless tenants receive a separate customer login bound to the tenancy and cannot access water top-up controls. When a registered unit is already mapped to a Hydro meter, tenancy creation inherits that meter mapping and provisions the meter-linked login even if the form omits the meter field.
 - Former tenant history is preserved for authorized administrators; former tenants do not keep a separate archived portal login after the meter login is revoked for a new occupant.
-- Internet/service charges and authorized cross-ledger transfers are not included; rent and water/Hydro remain strictly separate.
+- Internet/service charges and approved transfers between the internet and rent ledgers are supported. Rent and water/Hydro remain separate ledgers; a rent-only payment never issues an STS token.
 - Live Daraja transactions, Android-device end-to-end acceptance and production database restore were not performed in the isolated code tests. Complete those during the client's controlled acceptance window.

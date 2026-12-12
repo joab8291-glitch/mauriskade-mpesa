@@ -17,7 +17,7 @@ function staffRouteAllowed(role, method, path) {
   const getAllowed=[
    /^\/rent\/(meters|properties|units|occupancy|leases)$/,
    /^\/rent\/payments\/reports$/,
-   /^\/rent\/reports\/ageing$/,
+   /^\/rent\/reports\/ageing(\.csv)?$/,
    /^\/rent\/(reminders|communications|disputes|approvals|followups|followups\/assignees|notices|terms|notifications\/config|notifications\/templates)$/,
    /^\/rent\/service-ledger\/[^/]+$/,
    /^\/rent\/leases\/[^/]+\/scheduled-changes$/,

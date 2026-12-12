@@ -37,6 +37,10 @@ async function customerLease(pool,user){
  return (await pool.query("SELECT * FROM rent_leases WHERE id=$1 AND status='active' AND start_date<=$2::date AND (end_date IS NULL OR end_date>=$2::date)",[user.rent_lease_id,todayNairobi()])).rows[0]||null;
 }
 const wrap = fn => (req,res,next)=>Promise.resolve(fn(req,res,next)).catch(e=>{console.error('rent route',req.method,req.path,e.message);if(!res.headersSent)res.status(500).json({ok:false,message:'Rental service error. Please try again.'});});
+async function hasMpesaReceiptCollision(db,receipt,exclude={}){
+ const result=await db.query('SELECT 1 FROM rent_payments WHERE (mpesa_receipt=$1 OR external_reference=$1) AND ($2::uuid IS NULL OR id<>$2) UNION ALL SELECT 1 FROM transactions WHERE mpesa_receipt=$1 AND ($3::uuid IS NULL OR id<>$3) UNION ALL SELECT 1 FROM combined_payments WHERE mpesa_receipt=$1 AND ($4::uuid IS NULL OR id<>$4) LIMIT 1',[receipt,exclude.rentPaymentId||null,exclude.waterTransactionId||null,exclude.combinedPaymentId||null]);
+ return result.rowCount>0;
+}
 
 async function allocateRentPayment(pool,id){
  const client=await pool.connect();
@@ -184,6 +188,15 @@ async function processRentStkCallback(pool,checkoutId,cb,issueWaterToken){
    const staleReview=locked&&locked.status==='review'&&(String(locked.failure_reason||'').startsWith('No amount-bearing M-Pesa callback')||String(locked.failure_reason||'').startsWith('STK request outcome uncertain'));
    if(!locked||(locked.status!=='pending'&&!staleReview)){await client.query('COMMIT');return true;}
    leaseId=locked.lease_id;waterId=locked.water_transaction_id;
+   if(code===0&&receipt&&await hasMpesaReceiptCollision(client,receipt,{rentPaymentId:locked.rent_payment_id,waterTransactionId:waterId,combinedPaymentId:locked.id})){
+    const reason='M-Pesa receipt is already recorded in another rent, water or combined ledger. Verify the Safaricom statement before allocating or issuing water.';
+    await client.query("UPDATE combined_payments SET status='review',failure_reason=$2,raw_payload=$3,updated_at=now() WHERE id=$1",[locked.id,reason,JSON.stringify(cb)]);
+    await client.query("UPDATE rent_payments SET status='review',notes=$2,raw_payload=$3,updated_at=now() WHERE id=$1",[locked.rent_payment_id,reason,JSON.stringify(cb)]);
+    await client.query("UPDATE transactions SET status='NEEDS_REVIEW',last_error=$2,result_desc=$2,updated_at=now() WHERE id=$1",[waterId,reason]);
+    await client.query('COMMIT');
+    await recordAdminAction(pool,null,'MPESA_RECEIPT_COLLISION',null,{receipt,combinedPaymentId:locked.id,rentPaymentId:locked.rent_payment_id,waterTransactionId:waterId},'NEEDS_REVIEW');
+    return true;
+   }
    if(code!==0){
     await client.query("UPDATE combined_payments SET status='failed',failure_reason=$2,raw_payload=$3,updated_at=now() WHERE id=$1",[locked.id,cb.ResultDesc||'M-Pesa payment failed',JSON.stringify(cb)]);
     await client.query("UPDATE rent_payments SET status='failed',notes=$2,raw_payload=$3,updated_at=now() WHERE id=$1 AND (status='pending' OR (status='review' AND (notes LIKE 'Combined payment callback missing%' OR notes LIKE 'STK request outcome uncertain%')))",[locked.rent_payment_id,cb.ResultDesc||'M-Pesa payment failed',JSON.stringify(cb)]);
@@ -207,6 +220,11 @@ async function processRentStkCallback(pool,checkoutId,cb,issueWaterToken){
  let p=(await pool.query('SELECT * FROM rent_payments WHERE checkout_request_id=$1',[checkoutId])).rows[0];if(!p)p=await adoptUnmatchedRentCallback(pool,checkoutId,cb,items);if(!p)return false;
  if(Number(cb.ResultCode)!==0){await pool.query("UPDATE rent_payments SET status='failed',raw_payload=$2,notes=$3,updated_at=now() WHERE id=$1 AND (status='pending' OR (status='review' AND notes LIKE 'STK request outcome uncertain%'))",[p.id,JSON.stringify(cb),cb.ResultDesc||'M-Pesa payment failed']);return true;}
  const amount=Number(items.Amount),receipt=items.MpesaReceiptNumber?String(items.MpesaReceiptNumber):null;
+ if(receipt&&((p.mpesa_receipt&&p.mpesa_receipt!==receipt)||await hasMpesaReceiptCollision(pool,receipt,{rentPaymentId:p.id}))){
+  const reason='M-Pesa receipt is already recorded against another rent, water or combined payment. Verify the Safaricom statement before allocation.';
+  await pool.query("UPDATE rent_payments SET status='review',notes=$2,raw_payload=$3,updated_at=now() WHERE id=$1 AND (status='pending' OR (status='review' AND notes LIKE 'STK request outcome uncertain%'))",[p.id,reason,JSON.stringify(cb)]);
+  await recordAdminAction(pool,null,'MPESA_RECEIPT_COLLISION',null,{receipt,rentPaymentId:p.id},'NEEDS_REVIEW');return true;
+ }
  if(amount!==Number(p.amount)||!receipt){await pool.query("UPDATE rent_payments SET status='review',requested_amount=COALESCE(requested_amount,amount),amount=CASE WHEN $4::int IS NOT NULL THEN $4 ELSE amount END,mpesa_receipt=COALESCE(mpesa_receipt,$2),raw_payload=$3,notes=$5,updated_at=now() WHERE id=$1",[p.id,receipt,JSON.stringify(cb),Number.isFinite(amount)?amount:null,'M-Pesa amount/receipt mismatch; requested KSh '+p.amount+', callback amount '+(Number.isFinite(amount)?amount:'unknown')+'. Verify before allocating.']);return true;}
  await pool.query("UPDATE rent_payments SET status='confirmed',transaction_time=now(),mpesa_receipt=$2,payer_phone=COALESCE($3,payer_phone),raw_payload=$4,updated_at=now() WHERE id=$1 AND (status='pending' OR (status='review' AND notes LIKE 'STK request outcome uncertain%'))",[p.id,receipt,items.PhoneNumber?String(items.PhoneNumber):null,JSON.stringify(cb)]);
  await allocateRentPayment(pool,p.id);await createReceipt(pool,p.id);return true;
@@ -419,7 +437,7 @@ function registerRentRoutes({app,pool,requireUser,requireReady,normPhone,darajaP
   const items=(await pool.query(sql,params)).rows;res.json({ok:true,items});
  }));
  app.post(admin+'/leases',wrap(async(req,res)=>{
-  const b=req.body||{},meter=String(b.meterCode||'').trim()||null,propertyUnitId=String(b.propertyUnitId||'').trim()||null,tenant=String(b.tenantName||'').trim(),unit=String(b.unitLabel||'').trim(),ref=String(b.rentAccountRef||'').trim().toUpperCase(),amount=Number(b.rentAmount),freq=String(b.billingFrequency||'monthly'),start=String(b.startDate||'').slice(0,10),end=b.endDate?String(b.endDate).slice(0,10):null,day=Number(b.dueDay||1),deposit=Number(b.securityDeposit||0),email=String(b.tenantEmail||'').trim().toLowerCase(),phoneInput=String(b.tenantPhone||'').trim();
+  const b=req.body||{},requestedMeter=String(b.meterCode||'').trim()||null,propertyUnitId=String(b.propertyUnitId||'').trim()||null,tenant=String(b.tenantName||'').trim(),unit=String(b.unitLabel||'').trim(),ref=String(b.rentAccountRef||'').trim().toUpperCase(),amount=Number(b.rentAmount),freq=String(b.billingFrequency||'monthly'),start=String(b.startDate||'').slice(0,10),end=b.endDate?String(b.endDate).slice(0,10):null,day=Number(b.dueDay||1),deposit=Number(b.securityDeposit||0),email=String(b.tenantEmail||'').trim().toLowerCase(),phoneInput=String(b.tenantPhone||'').trim();let meter=requestedMeter;
   if(!propertyUnitId&&!meter)return res.status(400).json({ok:false,message:'Select a registered property unit or Hydro meter.'});
   if(!tenant)return res.status(400).json({ok:false,message:'Enter the tenant full name.'});
   if(!unit)return res.status(400).json({ok:false,message:'Enter the unit or flat number.'});
@@ -441,7 +459,7 @@ function registerRentRoutes({app,pool,requireUser,requireReady,normPhone,darajaP
    const termsSnapshot=termsParts.join('\\n\\n');
    await client.query('SELECT pg_advisory_xact_lock(hashtext($1))',['rent-unit:'+(propertyUnitId||meter)]);await client.query('SELECT pg_advisory_xact_lock(hashtext($1))',['rent-ref:'+ref]);
    if(meter&&!(await client.query('SELECT 1 FROM meters WHERE meter_code=$1',[meter])).rowCount){await client.query('ROLLBACK');return res.status(404).json({ok:false,message:'Select a registered meter.'});}
-   if(unitId){const u=(await client.query('SELECT * FROM property_units WHERE id=$1 FOR UPDATE',[unitId])).rows[0];if(!u){await client.query('ROLLBACK');return res.status(404).json({ok:false,message:'Select a registered property unit.'});}if(u.status==='unavailable'){await client.query('ROLLBACK');return res.status(409).json({ok:false,message:'This unit is marked unavailable and cannot receive a new tenancy.'});}if(meter&&u.meter_code&&u.meter_code!==meter){await client.query('ROLLBACK');return res.status(409).json({ok:false,message:'The selected property unit is linked to a different Hydro meter.'});}if(meter&&!u.meter_code)await client.query('UPDATE property_units SET meter_code=$2,updated_at=now() WHERE id=$1',[unitId,meter]);}
+   if(unitId){const u=(await client.query('SELECT * FROM property_units WHERE id=$1 FOR UPDATE',[unitId])).rows[0];if(!u){await client.query('ROLLBACK');return res.status(404).json({ok:false,message:'Select a registered property unit.'});}if(u.status==='unavailable'){await client.query('ROLLBACK');return res.status(409).json({ok:false,message:'This unit is marked unavailable and cannot receive a new tenancy.'});}if(meter&&u.meter_code&&u.meter_code!==meter){await client.query('ROLLBACK');return res.status(409).json({ok:false,message:'The selected property unit is linked to a different Hydro meter.'});}if(!meter&&u.meter_code)meter=u.meter_code;if(meter&&!u.meter_code)await client.query('UPDATE property_units SET meter_code=$2,updated_at=now() WHERE id=$1',[unitId,meter]);}
    else if(meter)unitId=(await client.query('SELECT id FROM property_units WHERE meter_code=$1',[meter])).rows[0]?.id||null;
    if(meter&&!unitId&&(await client.query("SELECT 1 FROM property_units WHERE meter_code=$1 AND status='unavailable'",[meter])).rowCount){await client.query('ROLLBACK');return res.status(409).json({ok:false,message:'This unit is marked unavailable and cannot receive a new tenancy.'});}
    if(meter){await client.query("UPDATE rent_leases SET status='ended',updated_at=now() WHERE meter_code=$1 AND status='active' AND end_date<$2::date",[meter,todayNairobi()]);if((await client.query("SELECT 1 FROM rent_leases WHERE meter_code=$1 AND status='active' AND (end_date IS NULL OR end_date>=$2::date)",[meter,todayNairobi()])).rowCount){await client.query('ROLLBACK');return res.status(409).json({ok:false,message:'This unit already has an active tenancy. End the old tenancy before creating another.'});}}
@@ -524,8 +542,11 @@ function registerRentRoutes({app,pool,requireUser,requireReady,normPhone,darajaP
  app.post(admin+'/payments/:id/reconcile',wrap(async(req,res)=>{
   const ref=String(req.body&&req.body.rentAccountRef||'').trim().toUpperCase(),verificationNote=String(req.body&&req.body.verificationNote||'').trim();
   if(verificationNote.length<5||verificationNote.length>500)return res.status(400).json({ok:false,message:'Add a verification note after checking the M-Pesa statement.'});
-  const p=(await pool.query('SELECT * FROM rent_payments WHERE id=$1',[req.params.id])).rows[0];if(!p||p.status==='failed')return res.status(404).json({ok:false,message:'Payment not found or failed.'});
+  const p=(await pool.query('SELECT * FROM rent_payments WHERE id=$1',[req.params.id])).rows[0];
+  if(!p)return res.status(404).json({ok:false,message:'Payment not found.'});
   if(p.combined_payment_id)return res.status(409).json({ok:false,message:'This rent entry belongs to a combined rent-and-water payment. Reconcile it from the combined-payment register so both ledgers are updated together.'});
+  const eligible=['pending','review','unallocated'].includes(p.status)||(p.status==='confirmed'&&!p.lease_id);
+  if(!eligible)return res.status(409).json({ok:false,message:'This payment is not awaiting reconciliation. Confirmed or allocated rent payments cannot be reconciled again.'});
   const l=p.lease_id?(await pool.query('SELECT * FROM rent_leases WHERE id=$1',[p.lease_id])).rows[0]:(await pool.query('SELECT * FROM rent_leases WHERE rent_account_ref=$1 AND start_date<=$2::date ORDER BY start_date DESC LIMIT 1',[ref,todayNairobi()])).rows[0];
   if(!l)return res.status(404).json({ok:false,message:'No tenancy matches that rent account.'});
   if(l.rent_account_ref!==ref)return res.status(409).json({ok:false,message:'The rent account reference does not match this payment tenancy.'});
@@ -534,12 +555,18 @@ function registerRentRoutes({app,pool,requireUser,requireReady,normPhone,darajaP
   if(p.method==='mpesa_stk'){
    verifiedReceipt=String(req.body&&req.body.mpesaReceipt||'').trim().toUpperCase();const verifiedAmount=Number(req.body&&req.body.verifiedAmount);
    if(!/^[A-Z0-9]{8,20}$/.test(verifiedReceipt)||!Number.isSafeInteger(verifiedAmount)||verifiedAmount!==Number(p.amount))return res.status(400).json({ok:false,message:'For an uncertain STK rent request, enter the exact M-Pesa receipt and verify the full requested amount against the Safaricom statement.'});
-   const collision=(await pool.query('SELECT 1 FROM rent_payments WHERE mpesa_receipt=$1 AND id<>$2 UNION ALL SELECT 1 FROM transactions WHERE mpesa_receipt=$1 LIMIT 1',[verifiedReceipt,p.id])).rowCount;
-   if(collision)return res.status(409).json({ok:false,message:'That M-Pesa receipt is already recorded against another payment.'});
+   if(p.mpesa_receipt&&p.mpesa_receipt!==verifiedReceipt)return res.status(409).json({ok:false,message:'This payment already has a different M-Pesa receipt. Do not replace a recorded receipt.'});
   }
-  await pool.query("UPDATE rent_payments SET lease_id=$2,rent_account_ref=$3,status='confirmed',mpesa_receipt=COALESCE($6,mpesa_receipt),verified_by=$5,verification_note=$4,raw_payload=CASE WHEN $6::text IS NULL THEN raw_payload ELSE COALESCE(raw_payload,'{}'::jsonb)||jsonb_build_object('manual_verification',jsonb_build_object('source','safaricom_statement','receipt',$6,'verified_amount',$7::bigint)) END,updated_at=now() WHERE id=$1",[p.id,l.id,l.rent_account_ref,verificationNote,adminActor(req).id,verifiedReceipt,p.method==='mpesa_stk'?Number(req.body.verifiedAmount):null]);await generateCharges(pool,l.id);await allocateRentPayment(pool,p.id);await createReceipt(pool,p.id);
-  if(p.mpesa_receipt)await pool.query("UPDATE rent_payment_reports SET status='resolved',staff_note='Matched to reconciled payment '||$2::text,updated_at=now() WHERE lease_id=$1 AND upper(transaction_code)=upper($2) AND status IN ('open','investigating')",[l.id,p.mpesa_receipt]);
-  await recordAdminAction(pool,req,'RENT_PAYMENT_RECONCILED',l.meter_code,{paymentId:p.id,amount:p.amount,accountRef:ref,verificationNote});res.json({ok:true});
+  const effectiveReceipt=verifiedReceipt||String(p.mpesa_receipt||'').trim().toUpperCase()||null;
+  if(effectiveReceipt){
+   const collision=(await pool.query('SELECT 1 FROM rent_payments WHERE (mpesa_receipt=$1 OR external_reference=$1) AND id<>$2 UNION ALL SELECT 1 FROM transactions WHERE mpesa_receipt=$1 UNION ALL SELECT 1 FROM combined_payments WHERE mpesa_receipt=$1 LIMIT 1',[effectiveReceipt,p.id])).rowCount;
+   if(collision)return res.status(409).json({ok:false,message:'That M-Pesa receipt is already recorded against another rent, water or combined payment.'});
+  }
+  const updated=await pool.query("UPDATE rent_payments SET lease_id=$2,rent_account_ref=$3,status='confirmed',mpesa_receipt=COALESCE($6,mpesa_receipt),verified_by=$5,verification_note=$4,raw_payload=CASE WHEN $6::text IS NULL THEN raw_payload ELSE COALESCE(raw_payload,'{}'::jsonb)||jsonb_build_object('manual_verification',jsonb_build_object('source','safaricom_statement','receipt',$6,'verified_amount',$7::bigint)) END,updated_at=now() WHERE id=$1 AND status=$8 AND lease_id IS NOT DISTINCT FROM $9 AND mpesa_receipt IS NOT DISTINCT FROM $10 AND combined_payment_id IS NULL",[p.id,l.id,l.rent_account_ref,verificationNote,adminActor(req).id,verifiedReceipt,p.method==='mpesa_stk'?Number(req.body.verifiedAmount):null,p.status,p.lease_id,p.mpesa_receipt]);
+  if(!updated.rowCount)return res.status(409).json({ok:false,message:'This payment changed while it was being reconciled. Refresh the register and review its current status.'});
+  await generateCharges(pool,l.id);await allocateRentPayment(pool,p.id);await createReceipt(pool,p.id);
+  if(effectiveReceipt)await pool.query("UPDATE rent_payment_reports SET status='resolved',staff_note='Matched to reconciled payment '||$2::text,updated_at=now() WHERE lease_id=$1 AND upper(transaction_code)=upper($2) AND status IN ('open','investigating')",[l.id,effectiveReceipt]);
+  await recordAdminAction(pool,req,'RENT_PAYMENT_RECONCILED',l.meter_code,{paymentId:p.id,amount:p.amount,accountRef:ref,verificationNote,receipt:effectiveReceipt});res.json({ok:true});
  }));
  
  app.get(admin+'/settings',wrap(async(_req,res)=>{const row=(await pool.query("SELECT allocation_rule,updated_at FROM rent_settings WHERE singleton=true")).rows[0]||{allocation_rule:'oldest_due_first'};res.json({ok:true,settings:row});}));
@@ -697,8 +724,8 @@ async function processRentC2B(pool,b){
  if(!receipt||!/^RENT-/i.test(ref)||!Number.isSafeInteger(amount)||amount<1)throw new Error('Invalid Mauriskade rent C2B payload');
  const l=(await pool.query("SELECT * FROM rent_leases WHERE rent_account_ref=$1 AND status='active' AND start_date<=$2::date AND (end_date IS NULL OR end_date>=$2::date) ORDER BY start_date DESC,created_at DESC LIMIT 1",[ref,todayNairobi()])).rows[0];
  const t=String(b.TransTime||''),time=/^\d{14}$/.test(t)?new Date(Date.UTC(+t.slice(0,4),+t.slice(4,6)-1,+t.slice(6,8),+t.slice(8,10)-3,+t.slice(10,12),+t.slice(12,14))).toISOString():null;
- const collision=(await pool.query('SELECT id,mpesa_receipt,external_reference FROM rent_payments WHERE mpesa_receipt=$1 OR external_reference=$1 LIMIT 1',[receipt])).rows[0];
- if(collision&&collision.mpesa_receipt!==receipt){await recordAdminAction(pool,null,'RENT_TRANSACTION_REFERENCE_COLLISION',null,{receipt,amount,accountRef:ref,existingPaymentId:collision.id,existingExternalReference:collision.external_reference},'NEEDS_REVIEW');return {duplicate:true,matched:false,referenceCollision:true};}
+ const collision=(await pool.query("SELECT * FROM (SELECT 'water_transaction' AS source,id,mpesa_receipt,NULL::text AS external_reference FROM transactions WHERE mpesa_receipt=$1 UNION ALL SELECT 'combined_payment' AS source,id,mpesa_receipt,NULL::text AS external_reference FROM combined_payments WHERE mpesa_receipt=$1 UNION ALL SELECT 'rent_payment' AS source,id,mpesa_receipt,external_reference FROM rent_payments WHERE mpesa_receipt=$1 OR external_reference=$1) collisions ORDER BY CASE WHEN source='rent_payment' THEN 1 ELSE 0 END LIMIT 1",[receipt])).rows[0];
+ if(collision&&(collision.source!=='rent_payment'||collision.mpesa_receipt!==receipt)){await recordAdminAction(pool,null,'RENT_TRANSACTION_REFERENCE_COLLISION',null,{receipt,amount,accountRef:ref,existingPaymentId:collision.id,existingExternalReference:collision.external_reference},'NEEDS_REVIEW');return {duplicate:true,matched:false,referenceCollision:true};}
  const p=(await pool.query("INSERT INTO rent_payments(lease_id,rent_account_ref,payer_phone,amount,method,status,mpesa_receipt,transaction_time,raw_payload) VALUES($1,$2,$3,$4,'mpesa_paybill',$5,$6,$7,$8) ON CONFLICT(mpesa_receipt) DO NOTHING RETURNING id",[l?l.id:null,ref,b.MSISDN?String(b.MSISDN):null,amount,l?'confirmed':'unallocated',receipt,time,JSON.stringify(b)])).rows[0];
  if(p){if(l){await generateCharges(pool,l.id);await allocateRentPayment(pool,p.id);await createReceipt(pool,p.id);await pool.query("UPDATE rent_payment_reports SET status='resolved',staff_note='Matched automatically to confirmed Paybill transaction '||$2::text,updated_at=now() WHERE lease_id=$1 AND upper(transaction_code)=upper($2) AND status IN ('open','investigating')",[l.id,receipt]);}await recordAdminAction(pool,null,'RENT_C2B_RECEIVED',l?l.meter_code:null,{receipt,amount,accountRef:ref,matched:!!l});}
  return {duplicate:!p,matched:!!l};

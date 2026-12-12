@@ -866,6 +866,17 @@ app.post('/api/mpesa/callback/:secret', async (req, res) => {
         { checkoutId, receipt, amount: items.Amount, phone: payer && payer.slice(0, 5) + '****' + payer.slice(-3) });
       return;
     }
+    if (receipt) {
+      const collision = await pool.query(`SELECT 1 FROM rent_payments WHERE mpesa_receipt=$1 OR external_reference=$1
+        UNION ALL SELECT 1 FROM combined_payments WHERE mpesa_receipt=$1 LIMIT 1`, [receipt]);
+      if (collision.rowCount) {
+        const reason = 'M-Pesa receipt is already recorded in the rent or combined-payment ledger. Verify the Safaricom statement before issuing water.';
+        await pool.query(`UPDATE transactions SET status=CASE WHEN status='TOKEN_ISSUED' THEN status ELSE 'NEEDS_REVIEW' END,
+          last_error=$2,result_desc=$2,updated_at=now() WHERE checkout_request_id=$1`, [checkoutId, reason]);
+        await audit('MPESA_RECEIPT_COLLISION', null, { checkoutId, receipt, amount: paid }, 'NEEDS_REVIEW');
+        return;
+      }
+    }
 
     // Idempotent claim: a retried callback finds status != PENDING_PAYMENT and does nothing
     const claim = await pool.query(
@@ -1527,6 +1538,14 @@ app.post('/api/mpesa/shared-c2b', wrap(async (req, res) => {
   if (!meter) {
     await audit('C2B_WATER_UNMATCHED', null, { receipt, amount, accountRef: ref, phone: String(b.MSISDN || '') }, 'NEEDS_REVIEW');
     return res.status(200).json({ ok: true, accepted: true, matched: false });
+  }
+
+  const crossLedgerCollision = await pool.query(`SELECT 1 FROM rent_payments WHERE mpesa_receipt=$1 OR external_reference=$1
+    UNION ALL SELECT 1 FROM combined_payments WHERE mpesa_receipt=$1 LIMIT 1`, [receipt]);
+  if (crossLedgerCollision.rowCount) {
+    await audit('C2B_WATER_RECEIPT_COLLISION', meter.meter_code,
+      { receipt, amount, accountRef: ref, phone: String(b.MSISDN || ''), reason: 'Receipt already exists in rent or combined-payment ledger.' }, 'NEEDS_REVIEW');
+    return res.status(200).json({ ok: true, accepted: true, matched: false, needsReview: true });
   }
 
   const inserted = await pool.query(
