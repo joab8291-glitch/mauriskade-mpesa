@@ -74,6 +74,14 @@ button.danger{color:var(--red);background:var(--red-50);border:1.5px solid #f6cd
 #reviews .panel{margin:12px 0 0;box-shadow:none;background:#fff}
 .filters{display:grid;grid-template-columns:minmax(180px,1fr) 190px auto;gap:10px;margin:16px 0}
 .form{display:grid;gap:14px;max-width:520px;margin-top:14px}
+#rentLeaseForm{max-width:780px;gap:16px}
+#rentLeaseForm .tenancy-form-section{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px 16px;padding:16px;border:1px solid #e3edf1;border-radius:14px;background:#fbfdfe}
+#rentLeaseForm .tenancy-form-section h4{grid-column:1/-1;margin:0;color:var(--ink);font-size:1rem}
+#rentLeaseForm .tenancy-form-section label{min-width:0;margin:0}
+#rentLeaseForm .tenancy-form-section .wide{grid-column:1/-1}
+#rentLeaseForm .form-hint{grid-column:1/-1;margin:-4px 0 0;color:var(--muted);font-size:.85rem}
+#rentLeaseForm>button,#rentFormMsg{width:100%}
+@media(max-width:600px){#rentLeaseForm .tenancy-form-section{grid-template-columns:1fr;padding:13px}#rentLeaseForm .tenancy-form-section h4,#rentLeaseForm .tenancy-form-section .wide,#rentLeaseForm .form-hint{grid-column:auto}}
 .row-actions{display:flex;gap:6px;flex-wrap:wrap}
 .row-actions button{min-height:36px;padding:6px 11px;font-size:.82rem}
 .table-wrap table{min-width:720px}
@@ -779,22 +787,34 @@ input,select,textarea{min-width:0}
       <div id="rent-create" class="rent-view panel" data-rent-view="create" style="box-shadow:none;margin-top:16px">
         <h3 class="section-title">Create tenancy / rent account</h3>
         <form id="rentLeaseForm" class="form">
-          <label>Property unit <select id="rentPropertyUnit"><option value="">Select registered property unit (required for rent-only)</option></select></label>
-           <label>Hydro meter (optional for rent-only tenants) <select id="rentMeter"><option value="">No Hydro meter — rent only</option></select></label>
-          <label>Tenant name <input id="rentTenant" required maxlength="100"></label>
-          <label>Tenant phone (for SMS reminders) <input id="rentTenantPhone" type="tel" inputmode="tel" maxlength="16" placeholder="07… or 2547…"></label>
-          <label>Tenant email (optional, for notices) <input id="rentTenantEmail" type="email" maxlength="180"></label>
-          <label>Unit / flat <input id="rentUnit" required maxlength="60"></label>
-          <label>Unique rent account reference <input id="rentRef" required maxlength="12" placeholder="RENT-ROOM1"></label>
-          <label>Rent amount per billing period (KSh) <input id="rentAmount" type="number" min="1" step="1" required></label>
-          <label>Billing frequency <select id="rentFrequency"><option value="monthly">Monthly</option><option value="quarterly">Quarterly</option><option value="half_yearly">Half-yearly</option><option value="annually">Annually</option></select></label>
-          <label>Tenancy start date <input id="rentStart" type="date" required></label>
-          <label>Tenancy end date (optional) <input id="rentEnd" type="date"></label>
-          <label>Rent due day of month (1–28) <input id="rentDueDay" type="number" min="1" max="28" value="1" required></label>
-          <label>Expected security deposit (KSh) <input id="rentSecurityDeposit" type="number" min="0" step="1" value="0"></label>
-          <label>Notice date (optional) <input id="rentNoticeDate" type="date"></label>
-          <label>Agreement terms / notes <textarea id="rentTerms" rows="3"></textarea></label>
-          <button type="submit">Create tenancy and generate rent schedule</button><p id="rentFormMsg" class="muted small"></p>
+          <section class="tenancy-form-section" aria-labelledby="tenancy-unit-heading">
+            <h4 id="tenancy-unit-heading">1. Property and water service</h4>
+            <label>Property unit <select id="rentPropertyUnit" required><option value="">Select a registered unit</option></select></label>
+            <label>Hydro meter <select id="rentMeter"><option value="">No Hydro meter — rent only</option></select></label>
+            <p class="form-hint">Choose the registered unit. Leave Hydro meter as “Rent only” if water billing does not apply.</p>
+          </section>
+          <section class="tenancy-form-section" aria-labelledby="tenancy-tenant-heading">
+            <h4 id="tenancy-tenant-heading">2. Tenant details</h4>
+            <label>Tenant full name <input id="rentTenant" required maxlength="100" autocomplete="name"></label>
+            <label>Tenant phone number <input id="rentTenantPhone" type="tel" inputmode="tel" maxlength="16" placeholder="07… or 2547…" autocomplete="tel" required></label>
+            <p class="form-hint">A valid Kenyan mobile number is required for SMS reminders.</p>
+          </section>
+          <section class="tenancy-form-section" aria-labelledby="tenancy-account-heading">
+            <h4 id="tenancy-account-heading">3. Rent account</h4>
+            <label>Unit / flat <input id="rentUnit" required maxlength="60" placeholder="e.g. Room 1"></label>
+            <label>Rent account reference <input id="rentRef" required maxlength="12" placeholder="RENT-ROOM1" autocapitalize="characters"></label>
+            <p class="form-hint">Use the format RENT-ROOM1, with a hyphen and no spaces. Each reference must be unique.</p>
+          </section>
+          <section class="tenancy-form-section" aria-labelledby="tenancy-rent-heading">
+            <h4 id="tenancy-rent-heading">4. Rent and payment schedule</h4>
+            <label>Rent amount (KSh) <input id="rentAmount" type="number" min="1" step="1" required placeholder="e.g. 6000"></label>
+            <label>Billing frequency <select id="rentFrequency" required><option value="monthly">Monthly</option><option value="quarterly">Quarterly</option><option value="half_yearly">Half-yearly</option><option value="annually">Annually</option></select></label>
+            <label>Tenancy start date <input id="rentStart" type="date" required></label>
+            <label>Rent due day (1–28) <input id="rentDueDay" type="number" min="1" max="28" value="1" required></label>
+            <label class="wide">Security deposit (KSh) <input id="rentSecurityDeposit" type="number" min="0" step="1" value="0" required></label>
+          </section>
+          <button type="submit">Create tenancy & generate rent schedule</button>
+          <p id="rentFormMsg" class="muted small" role="status" aria-live="polite"></p>
         </form>
       </div>
       <div id="rent-tenancies" class="rent-view panel hidden" data-rent-view="tenancies" style="box-shadow:none">
@@ -951,7 +971,7 @@ $('#rentPaymentReportRows').addEventListener('click',async e=>{const b=e.target.
 $('#rentRefresh').addEventListener('click',()=>loadRent().then(()=>say('Rent records refreshed.')).catch(e=>say(e.message,true)));
 
 $('#rentPropertyUnit').addEventListener('change',()=>{const o=$('#rentPropertyUnit').selectedOptions[0];if(!o||!o.value)return;$('#rentUnit').value=o.dataset.label||$('#rentUnit').value;$('#rentMeter').value=o.dataset.meter||'';});
-$('#rentLeaseForm').addEventListener('submit',async e=>{e.preventDefault();const b=$('#rentFormMsg');b.textContent='Creating tenancy…';try{const created=await post('/api/admin/rent/leases',{propertyUnitId:$('#rentPropertyUnit').value||null,meterCode:$('#rentMeter').value||null,tenantName:$('#rentTenant').value,tenantPhone:$('#rentTenantPhone').value,tenantEmail:$('#rentTenantEmail').value,securityDeposit:Number($('#rentSecurityDeposit').value||0),noticeDate:$('#rentNoticeDate').value||null,unitLabel:$('#rentUnit').value,rentAccountRef:$('#rentRef').value,rentAmount:Number($('#rentAmount').value),billingFrequency:$('#rentFrequency').value,startDate:$('#rentStart').value,endDate:$('#rentEnd').value||null,dueDay:Number($('#rentDueDay').value),terms:$('#rentTerms').value});e.target.reset();$('#rentDueDay').value='1';b.textContent='Tenancy created and rent schedule generated.'+(created.previousLoginDisabled?' Previous tenant login disabled.':'');if(created.temporaryCredentials)alert('Rent portal credentials for '+created.lease.tenant_name+':\nUsername: '+created.temporaryCredentials.username+'\nTemporary password: '+created.temporaryCredentials.password+'\n\nShare these securely. The tenant must change the password at first sign-in.');await loadRent();}catch(x){b.textContent=x.message}});
+$('#rentLeaseForm').addEventListener('submit',async e=>{e.preventDefault();const b=$('#rentFormMsg');b.textContent='Creating tenancy…';try{const created=await post('/api/admin/rent/leases',{propertyUnitId:$('#rentPropertyUnit').value,meterCode:$('#rentMeter').value||null,tenantName:$('#rentTenant').value,tenantPhone:$('#rentTenantPhone').value,tenantEmail:null,securityDeposit:Number($('#rentSecurityDeposit').value||0),noticeDate:null,unitLabel:$('#rentUnit').value,rentAccountRef:$('#rentRef').value.trim().toUpperCase().replace(/_/g,'-'),rentAmount:Number($('#rentAmount').value),billingFrequency:$('#rentFrequency').value,startDate:$('#rentStart').value,endDate:null,dueDay:Number($('#rentDueDay').value),terms:''});e.target.reset();$('#rentDueDay').value='1';b.textContent='Tenancy created and rent schedule generated.'+(created.previousLoginDisabled?' Previous tenant login disabled.':'');if(created.temporaryCredentials)alert('Rent portal credentials for '+created.lease.tenant_name+':\nUsername: '+created.temporaryCredentials.username+'\nTemporary password: '+created.temporaryCredentials.password+'\n\nShare these securely. The tenant must change the password at first sign-in.');await loadRent();}catch(x){b.textContent=x.message}});
 $('#rentUnmatchedRows').addEventListener('click',async e=>{const b=e.target.closest('[data-reconcile]');if(!b)return;const id=b.dataset.reconcile,ref=$('[data-rentref="'+id+'"]').value.trim();if(!ref)return say('Enter the tenant rent account reference.',true);try{const verificationNote=prompt('Confirm you checked the official Paybill statement and enter the verification note:','Verified against Safaricom statement');if(!verificationNote||verificationNote.trim().length<5)return;await post('/api/admin/rent/payments/'+id+'/reconcile',{rentAccountRef:ref,verificationNote});say('Payment reconciled and allocated to rent.');await loadRent();}catch(x){say(x.message,true)}});
 $('#rentLeaseRows').addEventListener('click',e=>{const b=e.target.closest('[data-agreement]');if(!b)return;$('#agreementLease').value=b.dataset.agreement;loadAgreement().catch(x=>say(x.message,true));});
 $('#rentLeaseRows').addEventListener('click',async e=>{const b=e.target.closest('[data-edit-rent]');if(!b)return;
