@@ -522,10 +522,14 @@ function registerRentRoutes({app,pool,requireUser,requireReady,normPhone,darajaP
  app.post(admin+'/leases/:id/generate',wrap(async(req,res)=>res.json({ok:true,created:await generateCharges(pool,req.params.id)})));
  app.get(admin+'/payments/unallocated',wrap(async(_req,res)=>res.json({ok:true,items:(await pool.query("SELECT * FROM rent_payments WHERE status IN ('unallocated','review') OR (lease_id IS NULL AND status='confirmed') ORDER BY created_at DESC LIMIT 200")).rows})));
  app.post(admin+'/payments/:id/reconcile',wrap(async(req,res)=>{
-  const ref=String(req.body&&req.body.rentAccountRef||'').trim(),verificationNote=String(req.body&&req.body.verificationNote||'').trim(),l=(await pool.query("SELECT * FROM rent_leases WHERE rent_account_ref=$1 ORDER BY created_at DESC LIMIT 1",[ref,todayNairobi()])).rows[0];if(!l)return res.status(404).json({ok:false,message:'No active tenancy matches that rent account.'});
+  const ref=String(req.body&&req.body.rentAccountRef||'').trim().toUpperCase(),verificationNote=String(req.body&&req.body.verificationNote||'').trim();
   if(verificationNote.length<5||verificationNote.length>500)return res.status(400).json({ok:false,message:'Add a verification note after checking the M-Pesa statement.'});
-  const p=(await pool.query('SELECT * FROM rent_payments WHERE id=$1',[req.params.id])).rows[0];if(!p||p.status==='failed')return res.status(404).json({ok:false,message:'Payment not found or failed.'});if(p.lease_id&&p.lease_id!==l.id)return res.status(409).json({ok:false,message:'Payment belongs to another tenancy.'});
+  const p=(await pool.query('SELECT * FROM rent_payments WHERE id=$1',[req.params.id])).rows[0];if(!p||p.status==='failed')return res.status(404).json({ok:false,message:'Payment not found or failed.'});
   if(p.combined_payment_id)return res.status(409).json({ok:false,message:'This rent entry belongs to a combined rent-and-water payment. Reconcile it from the combined-payment register so both ledgers are updated together.'});
+  const l=p.lease_id?(await pool.query('SELECT * FROM rent_leases WHERE id=$1',[p.lease_id])).rows[0]:(await pool.query('SELECT * FROM rent_leases WHERE rent_account_ref=$1 AND start_date<=$2::date ORDER BY start_date DESC LIMIT 1',[ref,todayNairobi()])).rows[0];
+  if(!l)return res.status(404).json({ok:false,message:'No tenancy matches that rent account.'});
+  if(l.rent_account_ref!==ref)return res.status(409).json({ok:false,message:'The rent account reference does not match this payment tenancy.'});
+  if(p.lease_id&&p.lease_id!==l.id)return res.status(409).json({ok:false,message:'Payment belongs to another tenancy.'});
   let verifiedReceipt=null;
   if(p.method==='mpesa_stk'){
    verifiedReceipt=String(req.body&&req.body.mpesaReceipt||'').trim().toUpperCase();const verifiedAmount=Number(req.body&&req.body.verifiedAmount);
@@ -533,7 +537,7 @@ function registerRentRoutes({app,pool,requireUser,requireReady,normPhone,darajaP
    const collision=(await pool.query('SELECT 1 FROM rent_payments WHERE mpesa_receipt=$1 AND id<>$2 UNION ALL SELECT 1 FROM transactions WHERE mpesa_receipt=$1 LIMIT 1',[verifiedReceipt,p.id])).rowCount;
    if(collision)return res.status(409).json({ok:false,message:'That M-Pesa receipt is already recorded against another payment.'});
   }
-  await pool.query("UPDATE rent_payments SET lease_id=$2,rent_account_ref=$3,status='confirmed',mpesa_receipt=COALESCE($6,mpesa_receipt),verified_by=$5,verification_note=$4,raw_payload=CASE WHEN $6::text IS NULL THEN raw_payload ELSE COALESCE(raw_payload,'{}'::jsonb)||jsonb_build_object('manual_verification',jsonb_build_object('source','safaricom_statement','receipt',$6,'verified_amount',$7)) END,updated_at=now() WHERE id=$1",[p.id,l.id,l.rent_account_ref,verificationNote,adminActor(req).id,verifiedReceipt,p.method==='mpesa_stk'?Number(req.body.verifiedAmount):null]);await generateCharges(pool,l.id);await allocateRentPayment(pool,p.id);await createReceipt(pool,p.id);
+  await pool.query("UPDATE rent_payments SET lease_id=$2,rent_account_ref=$3,status='confirmed',mpesa_receipt=COALESCE($6,mpesa_receipt),verified_by=$5,verification_note=$4,raw_payload=CASE WHEN $6::text IS NULL THEN raw_payload ELSE COALESCE(raw_payload,'{}'::jsonb)||jsonb_build_object('manual_verification',jsonb_build_object('source','safaricom_statement','receipt',$6,'verified_amount',$7::bigint)) END,updated_at=now() WHERE id=$1",[p.id,l.id,l.rent_account_ref,verificationNote,adminActor(req).id,verifiedReceipt,p.method==='mpesa_stk'?Number(req.body.verifiedAmount):null]);await generateCharges(pool,l.id);await allocateRentPayment(pool,p.id);await createReceipt(pool,p.id);
   if(p.mpesa_receipt)await pool.query("UPDATE rent_payment_reports SET status='resolved',staff_note='Matched to reconciled payment '||$2::text,updated_at=now() WHERE lease_id=$1 AND upper(transaction_code)=upper($2) AND status IN ('open','investigating')",[l.id,p.mpesa_receipt]);
   await recordAdminAction(pool,req,'RENT_PAYMENT_RECONCILED',l.meter_code,{paymentId:p.id,amount:p.amount,accountRef:ref,verificationNote});res.json({ok:true});
  }));
