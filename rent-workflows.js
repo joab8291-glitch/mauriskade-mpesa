@@ -267,9 +267,9 @@ function registerRentWorkflowRoutes({app,pool,env={}}){
   const client=await pool.connect();
   try{
    await client.query('BEGIN');
-   const job=(await client.query("SELECT id,status,attempts,last_error FROM rent_reminder_jobs WHERE id=$1 FOR UPDATE",[req.params.id])).rows[0];
+   const job=(await client.query("SELECT id,status,channel,attempts,last_error FROM rent_reminder_jobs WHERE id=$1 FOR UPDATE",[req.params.id])).rows[0];
    if(!job){await client.query('ROLLBACK');return res.status(404).json({ok:false,message:'Reminder job not found.'});}
-   if(job.status!=='failed'||!(/not enough balance/i.test(String(job.last_error||'')))){
+   if(job.status!=='failed'||job.channel!=='sms'||!(/not enough balance/i.test(String(job.last_error||'')))){
     await client.query('ROLLBACK');
     return res.status(409).json({ok:false,message:'Only failed SMS reminders blocked by an insufficient OpenSMS balance can be retried here. Confirm the provider balance has been topped up first.'});
    }
