@@ -33,9 +33,8 @@ async function recordAdminAction(db, req, action, meter, detail, status='DONE') 
 const tenantPassword = () => crypto.randomBytes(9).toString('base64url');
 const tenantPasswordHash = password => {const salt=crypto.randomBytes(16),hash=crypto.scryptSync(password,salt,64);return 'scrypt'+String.fromCharCode(36)+salt.toString('base64')+String.fromCharCode(36)+hash.toString('base64');};
 async function customerLease(pool,user){
- if(user.rent_lease_id)return (await pool.query("SELECT * FROM rent_leases WHERE id=$1 AND status='active' AND start_date<=$2::date AND (end_date IS NULL OR end_date>=$2::date)",[user.rent_lease_id,todayNairobi()])).rows[0]||null;
- if(!user.meter_code)return null;
- return (await pool.query("SELECT * FROM rent_leases WHERE meter_code=$1 AND status='active' AND start_date<=$2::date AND (end_date IS NULL OR end_date>=$2::date) ORDER BY start_date DESC,created_at DESC LIMIT 1",[user.meter_code,todayNairobi()])).rows[0]||null;
+ if(!user.rent_lease_id)return null;
+ return (await pool.query("SELECT * FROM rent_leases WHERE id=$1 AND status='active' AND start_date<=$2::date AND (end_date IS NULL OR end_date>=$2::date)",[user.rent_lease_id,todayNairobi()])).rows[0]||null;
 }
 const wrap = fn => (req,res,next)=>Promise.resolve(fn(req,res,next)).catch(e=>{console.error('rent route',req.method,req.path,e.message);if(!res.headersSent)res.status(500).json({ok:false,message:'Rental service error. Please try again.'});});
 
@@ -86,7 +85,7 @@ function makeReceiptPdf(lines) {
    fill(color[0],color[1],color[2]);ops.push('BT /'+font+' '+size+' Tf 1 0 0 1 '+xx.toFixed(2)+' '+(pageH-top-size).toFixed(2)+' Tm ('+str+') Tj ET');
  };
  const source=Array.isArray(lines)?lines.map(v=>String(v??'')):[];
- const first=source[0]||'PAYMENT RECEIPT',settlement=/SETTLEMENT/i.test(first),title=settlement?'FINAL TENANCY SETTLEMENT':/WATER/i.test(first)?'WATER PAYMENT RECEIPT':'RENT PAYMENT RECEIPT';
+ const first=source[0]||'PAYMENT RECEIPT',settlement=/SETTLEMENT/i.test(first),combined=/COMBINED/i.test(first),title=settlement?'FINAL TENANCY SETTLEMENT':combined?'COMBINED RENT & WATER RECEIPT':/WATER/i.test(first)?'WATER PAYMENT RECEIPT':'RENT PAYMENT RECEIPT';
  const fields=source.slice(1).map(v=>{const i=v.indexOf(':');return i>0?{label:v.slice(0,i).trim(),value:v.slice(i+1).trim()}:{label:'Details',value:v};});
  const amount=fields.find(x=>/^amount received$/i.test(x.label)||(settlement&&/^final rent due$/i.test(x.label)));
  const details=fields.filter(x=>x!==amount);
@@ -95,14 +94,14 @@ function makeReceiptPdf(lines) {
  rect(0,0,595,150,.035,.20,.31);rect(0,140,595,10,.035,.57,.56);
  txt('MAURISKADE MANAGEMENT',42,34,10,'F2',[.63,.94,.91]);
  txt(title,42,64,22,'F2',[1,1,1]);
- txt(settlement?'OFFICIAL TENANCY SETTLEMENT STATEMENT':'OFFICIAL PAYMENT CONFIRMATION',42,101,8,'F1',[.78,.88,.92]);
+ txt(settlement?'TENANCY SETTLEMENT STATEMENT':'MAURISKADE PAYMENT RECEIPT',42,101,8,'F1',[.78,.88,.92]);
  rect(433,35,120,28,.08,.34,.31);txt(settlement?'FINAL STATEMENT':'PAYMENT VERIFIED',493,44,7,'F2',[.88,1,.96],'center');
  rect(34,174,527,112,.94,.97,.97);rect(34,174,4,112,.02,.58,.56);
  txt(settlement?'FINAL RENT DUE':'AMOUNT RECEIVED',57,195,8,'F2',[.38,.49,.54]);
  txt(amount?amount.value:'See payment details',57,220,25,'F2',[.035,.28,.36]);
  if(receipt)txt('REFERENCE  '+receipt.value,57,261,8,'F1',[.34,.47,.53]);
  txt('TRANSACTION DETAILS',42,315,9,'F2',[.035,.32,.40]);line(42,337,553,337,.84,.89,.91,.8);
- let y=352;const rowStep=settlement?21:31;
+ let y=352;const rowStep=settlement?21:(details.length>12?22:31);
  for(const item of details){
    const val=item.value||'—';
    txt(item.label.toUpperCase(),48,y,settlement?6.4:7.4,'F2',[.43,.53,.58]);
@@ -135,161 +134,53 @@ function makeReceiptPdf(lines) {
  pdf+='trailer'+nl+'<< /Size 7 /Root 1 0 R >>'+nl+'startxref'+nl+xref+nl+'%%EOF';
  return Buffer.from(pdf,'binary');
 }
-async function processRentStkCallback(pool,checkoutId,cb){
+async function processRentStkCallback(pool,checkoutId,cb,issueWaterToken){
+ const combined=(await pool.query('SELECT * FROM combined_payments WHERE checkout_request_id=$1',[checkoutId])).rows[0];
+ if(combined){
+  const code=Number(cb.ResultCode),items=Object.fromEntries(((cb.CallbackMetadata||{}).Item||[]).map(x=>[x.Name,x.Value])),paid=Number(items.Amount),receipt=items.MpesaReceiptNumber?String(items.MpesaReceiptNumber):null;
+  const client=await pool.connect();let waterId=null,leaseId=null,confirmed=false;
+  try{
+   await client.query('BEGIN');
+   const locked=(await client.query('SELECT * FROM combined_payments WHERE id=$1 FOR UPDATE',[combined.id])).rows[0];
+   const staleReview=locked&&locked.status==='review'&&String(locked.failure_reason||'').startsWith('No amount-bearing M-Pesa callback');
+   if(!locked||(locked.status!=='pending'&&!staleReview)){await client.query('COMMIT');return true;}
+   leaseId=locked.lease_id;waterId=locked.water_transaction_id;
+   if(code!==0){
+    await client.query("UPDATE combined_payments SET status='failed',failure_reason=$2,raw_payload=$3,updated_at=now() WHERE id=$1",[locked.id,cb.ResultDesc||'M-Pesa payment failed',JSON.stringify(cb)]);
+    await client.query("UPDATE rent_payments SET status='failed',notes=$2,raw_payload=$3,updated_at=now() WHERE id=$1 AND (status='pending' OR (status='review' AND notes LIKE 'Combined payment callback missing%'))",[locked.rent_payment_id,cb.ResultDesc||'M-Pesa payment failed',JSON.stringify(cb)]);
+    await client.query("UPDATE transactions SET status='FAILED',result_desc=$2,updated_at=now() WHERE id=$1 AND (status='PENDING_PAYMENT' OR (status='NEEDS_REVIEW' AND last_error LIKE 'Combined payment callback missing%'))",[waterId,cb.ResultDesc||'M-Pesa payment failed']);
+   }else if(!receipt||!Number.isSafeInteger(paid)||paid!==Number(locked.total_amount)){
+    const reason='Combined payment amount/receipt mismatch; expected KSh '+locked.total_amount+', callback amount '+(Number.isFinite(paid)?paid:'unknown')+'. Verify before allocating rent or issuing water.';
+    await client.query("UPDATE combined_payments SET status='review',failure_reason=$2,mpesa_receipt=COALESCE(mpesa_receipt,$3),raw_payload=$4,updated_at=now() WHERE id=$1",[locked.id,reason,receipt,JSON.stringify(cb)]);
+    await client.query("UPDATE rent_payments SET status='review',notes=$2,mpesa_receipt=COALESCE(mpesa_receipt,$3),raw_payload=$4,updated_at=now() WHERE id=$1 AND (status='pending' OR (status='review' AND notes LIKE 'Combined payment callback missing%'))",[locked.rent_payment_id,reason,receipt,JSON.stringify(cb)]);
+    await client.query("UPDATE transactions SET status='NEEDS_REVIEW',last_error=$2,mpesa_receipt=COALESCE(mpesa_receipt,$3),updated_at=now() WHERE id=$1 AND (status='PENDING_PAYMENT' OR (status='NEEDS_REVIEW' AND last_error LIKE 'Combined payment callback missing%'))",[waterId,reason,receipt]);
+   }else{
+    await client.query("UPDATE combined_payments SET status='confirmed',paid_at=now(),mpesa_receipt=$2,raw_payload=$3,updated_at=now() WHERE id=$1",[locked.id,receipt,JSON.stringify(cb)]);
+    await client.query("UPDATE rent_payments SET status='confirmed',transaction_time=now(),mpesa_receipt=$2,payer_phone=COALESCE($3,payer_phone),raw_payload=$4,updated_at=now() WHERE id=$1 AND (status='pending' OR (status='review' AND notes LIKE 'Combined payment callback missing%'))",[locked.rent_payment_id,receipt,items.PhoneNumber?String(items.PhoneNumber):null,JSON.stringify(cb)]);
+    await client.query("UPDATE transactions SET status='PAID',paid_at=now(),mpesa_receipt=$2,updated_at=now() WHERE id=$1 AND (status='PENDING_PAYMENT' OR (status='NEEDS_REVIEW' AND last_error LIKE 'Combined payment callback missing%'))",[waterId,receipt]);
+    confirmed=true;
+   }
+   await client.query('COMMIT');
+  }catch(e){await client.query('ROLLBACK').catch(()=>{});throw e;}finally{client.release();}
+  if(confirmed){await generateCharges(pool,leaseId);await allocateRentPayment(pool,combined.rent_payment_id);await createReceipt(pool,combined.rent_payment_id);if(typeof issueWaterToken==='function')await issueWaterToken(waterId);}
+  return true;
+ }
  const p=(await pool.query('SELECT * FROM rent_payments WHERE checkout_request_id=$1',[checkoutId])).rows[0];if(!p)return false;
  if(Number(cb.ResultCode)!==0){await pool.query("UPDATE rent_payments SET status='failed',raw_payload=$2,notes=$3,updated_at=now() WHERE id=$1 AND status='pending'",[p.id,JSON.stringify(cb),cb.ResultDesc||'M-Pesa payment failed']);return true;}
  const items=Object.fromEntries(((cb.CallbackMetadata||{}).Item||[]).map(x=>[x.Name,x.Value])),amount=Number(items.Amount),receipt=items.MpesaReceiptNumber?String(items.MpesaReceiptNumber):null;
  if(amount!==Number(p.amount)||!receipt){await pool.query("UPDATE rent_payments SET status='review',requested_amount=COALESCE(requested_amount,amount),amount=CASE WHEN $4::int IS NOT NULL THEN $4 ELSE amount END,mpesa_receipt=COALESCE(mpesa_receipt,$2),raw_payload=$3,notes=$5,updated_at=now() WHERE id=$1",[p.id,receipt,JSON.stringify(cb),Number.isFinite(amount)?amount:null,'M-Pesa amount/receipt mismatch; requested KSh '+p.amount+', callback amount '+(Number.isFinite(amount)?amount:'unknown')+'. Verify before allocating.']);return true;}
- await pool.query("UPDATE rent_payments SET status='confirmed',mpesa_receipt=$2,payer_phone=COALESCE($3,payer_phone),raw_payload=$4,updated_at=now() WHERE id=$1 AND status='pending'",[p.id,receipt,items.PhoneNumber?String(items.PhoneNumber):null,JSON.stringify(cb)]);
+ await pool.query("UPDATE rent_payments SET status='confirmed',transaction_time=now(),mpesa_receipt=$2,payer_phone=COALESCE($3,payer_phone),raw_payload=$4,updated_at=now() WHERE id=$1 AND status='pending'",[p.id,receipt,items.PhoneNumber?String(items.PhoneNumber):null,JSON.stringify(cb)]);
  await allocateRentPayment(pool,p.id);await createReceipt(pool,p.id);return true;
 }
 
-function amountInWords(value) {
- const n=Math.floor(Number(value)||0);
- if(n<0||n>999999999)return 'Amount not available';
- const ones=['Zero','One','Two','Three','Four','Five','Six','Seven','Eight','Nine','Ten','Eleven','Twelve','Thirteen','Fourteen','Fifteen','Sixteen','Seventeen','Eighteen','Nineteen'];
- const tens=['','','Twenty','Thirty','Forty','Fifty','Sixty','Seventy','Eighty','Ninety'];
- const under1000=x=>{let out=[];if(x>=100){out.push(ones[Math.floor(x/100)]+' Hundred');x%=100;}if(x>=20){out.push(tens[Math.floor(x/10)]);if(x%10)out.push(ones[x%10]);}else if(x>0||!out.length)out.push(ones[x]);return out.join(' ');};
- if(n===0)return 'Zero Kenya Shillings Only';
- let rest=n,parts=[];for(const [unit,size] of [['Million',1000000],['Thousand',1000],['',1]]){const q=Math.floor(rest/size);if(q){parts.push(under1000(q)+(unit?' '+unit:''));rest%=size;}}
- return parts.join(' ')+' Kenya Shillings Only';
-}
-function makeOfficialRentReceiptPdf(d) {
- // Landscape reconstruction of the uploaded Mauriskade Apartments receipt
- // (432 x 288 pt; source artwork is 900 x 600 px).
- const W=432,H=288,S=.48,ops=[],nl=String.fromCharCode(10),fs=require('fs');
- let templateImage=null;
- try{
-  const file=__dirname+'/assets/receipt-template.png';
-  if(fs.existsSync(file)){
-   const png=fs.readFileSync(file);let pos=8,width=0,height=0,bitDepth=0,colorType=0,palette=null,parts=[];
-   while(pos+12<=png.length){const n=png.readUInt32BE(pos),type=png.toString('ascii',pos+4,pos+8),data=png.subarray(pos+8,pos+8+n);if(type==='IHDR'){width=data.readUInt32BE(0);height=data.readUInt32BE(4);bitDepth=data[8];colorType=data[9];}else if(type==='PLTE')palette=data;else if(type==='IDAT')parts.push(data);else if(type==='IEND')break;pos+=12+n;}
-   if(width===900&&height===600&&colorType===3&&[1,2,4,8].includes(bitDepth)&&palette&&parts.length)templateImage={width,height,bitDepth,palette,imageData:Buffer.concat(parts)};
-  }
- }catch(e){throw new Error('Official Mauriskade receipt artwork could not be loaded: '+e.message);}
- if(!templateImage)throw new Error('Official Mauriskade receipt artwork is missing or unsupported. Refusing to issue a generic receipt.');
- const usingTemplate=true;
- const templateLabels=new Set(['MAURISKADE APARTMENTS','P.O BOX 1556 - 00200 NAIROBI, KENYA','TEL. 0722840713  |  0707373889','PAYMENT RECEIPT','Receipt no.','Received from: Mr/Ms.','House No.','Being payment of:','(tick as appropriate)','Monthly Rent','Water bill/deposit','Rent deposit','Garbage fees','Security fees','Total amount received in words:','Total amount in figures','Payment method:','M-Pesa/Airtel money','Bank deposit','Others (specify)','Code:','Ref:','Rental period:','Date paid:','Balance due (Ksh):','Landlord/Agent signature:','Note: cash payments not accepted','With thanks']);
- const clean=v=>String(v??'').normalize('NFKD').replace(/[^\x20-\x7E]/g,' ').replace(/\\/g,'\\\\').replace(/\(/g,'\\(').replace(/\)/g,'\\)');
- const txt=(v,x,y,size=17,bold=false,color=[.12,.12,.14])=>{
-  if(usingTemplate&&templateLabels.has(String(v)))return;
-  const pt=size*S,px=x*S,py=H-y*S-pt;
-  ops.push('BT /'+(bold?'F2':'F1')+' '+pt.toFixed(2)+' Tf '+color.join(' ')+' rg 1 0 0 1 '+px.toFixed(2)+' '+py.toFixed(2)+' Tm ('+clean(v)+') Tj ET');
- };
- const line=(x1,y1,x2,y2,color=[.35,.39,.62],width=.65)=>{
-  if(usingTemplate)return;
-  ops.push(color.join(' ')+' RG '+width+' w '+(x1*S).toFixed(2)+' '+(H-y1*S).toFixed(2)+' m '+(x2*S).toFixed(2)+' '+(H-y2*S).toFixed(2)+' l S');
- };
- const rect=(x,y,w,h,color,stroke=null,force=false)=>{
-  if(usingTemplate&&!force)return;
-  ops.push(color.join(' ')+' rg '+(x*S).toFixed(2)+' '+(H-(y+h)*S).toFixed(2)+' '+(w*S).toFixed(2)+' '+(h*S).toFixed(2)+' re f');
-  if(stroke)ops.push(stroke.join(' ')+' RG .6 w '+(x*S).toFixed(2)+' '+(H-(y+h)*S).toFixed(2)+' '+(w*S).toFixed(2)+' '+(h*S).toFixed(2)+' re S');
- };
- const checkbox=(x,y,checked)=>{rect(x,y,21,21,[1,1,1],[.12,.12,.14]);if(checked)txt('X',x+5,y+1,17,true,[.05,.18,.45]);};
- const money=n=>(usingTemplate?'':'Ksh: ')+Number(n||0).toLocaleString('en-KE');
- const date=d.paidAt?new Date(d.paidAt):new Date();
- const dateText=Number.isNaN(date.getTime())?String(d.paidAt||''):date.toLocaleDateString('en-GB',{timeZone:'Africa/Nairobi'});
- const method=String(d.paymentMethod||'').toLowerCase();
- const mpesa=method.includes('mpesa')||method.includes('airtel');
- const bank=method.includes('bank');
- const other=!mpesa&&!bank;
- // Brand header and title bars.
- rect(0,0,900,600,[1,1,1]);
- // A compact vector mark echoes the blue Mauriskade roof/building mark on the source receipt.
- if(!usingTemplate){ops.push('.08 .40 .70 rg 50 263 m 72 286 l 93 263 l 82 263 l 72 274 l 61 263 h f');
- ops.push('.10 .28 .56 rg 73 263 m 96 286 l 117 263 l 103 263 l 96 271 l 88 263 h f');}
- txt('MAURISKADE APARTMENTS',155,48,25,true,[.08,.08,.09]);
- txt('P.O BOX 1556 - 00200 NAIROBI, KENYA',515,38,17,true,[.12,.12,.14]);
- txt('TEL. 0722840713  |  0707373889',515,72,17,true,[.12,.12,.14]);
- line(0,89,900,89,[.19,.27,.61],1.2);
- rect(108,95,194,34,[.16,.25,.55]);
- txt('PAYMENT RECEIPT',120,119,23,false,[1,1,1]);
- rect(538,95,129,34,[.16,.25,.55]);
- txt('Receipt no.',550,119,21,false,[1,1,1]);
- line(680,121,835,121,[.12,.12,.14],1);
- txt(d.receiptNumber||'—',685,116,16,true);
- // Tenant and unit identity.
- txt('Received from: Mr/Ms.',60,170,21,true);
- line(286,168,628,168,[.12,.12,.14],.8);
- txt(d.tenantName||'—',292,165,18,true);
- txt('House No.',650,170,20,false);
- line(760,168,850,168,[.12,.12,.14],.8);
- txt(d.unitLabel||'—',765,165,18,true);
- // Payment categories, aligned with the uploaded two-column form.
- txt('Being payment of:',60,218,22,true);
- txt('(tick as appropriate)',84,237,15,false);
- checkbox(250,198,Number(d.monthlyRent||0)>0);txt('Monthly Rent',280,218,20,false);
- txt(Number(d.monthlyRent||0)>0?Number(d.monthlyRent).toLocaleString('en-KE'):'',425,218,17,true);
- line(410,224,532,224,[.12,.12,.14],.65);txt('/=',532,218,18);
- checkbox(548,198,Number(d.waterBill||0)>0);txt('Water bill/deposit',578,218,19,false);
- txt(Number(d.waterBill||0)>0?Number(d.waterBill).toLocaleString('en-KE'):'',760,218,16,true);line(748,224,850,224,[.12,.12,.14],.65);txt('/=',850,218,18);
- checkbox(250,238,Number(d.rentDeposit||0)>0);txt('Rent deposit',280,258,20,false);
- txt(Number(d.rentDeposit||0)>0?Number(d.rentDeposit).toLocaleString('en-KE'):'',425,258,17,true);line(410,264,532,264,[.12,.12,.14],.65);txt('/=',532,258,18);
- checkbox(548,238,Number(d.garbageFees||0)>0);txt('Garbage fees',578,258,20,false);
- txt(Number(d.garbageFees||0)>0?Number(d.garbageFees).toLocaleString('en-KE'):'',760,258,16,true);line(748,264,850,264,[.12,.12,.14],.65);txt('/=',850,258,18);
- checkbox(250,278,Number(d.securityFees||0)>0);txt('Security fees',280,298,20,false);
- txt(Number(d.securityFees||0)>0?Number(d.securityFees).toLocaleString('en-KE'):'',425,298,17,true);line(410,304,532,304,[.12,.12,.14],.65);txt('/=',532,298,18);
- checkbox(548,278,Number(d.others||0)>0);if(!usingTemplate)txt('Others'+(d.otherDescription?' — '+d.otherDescription:''),578,298,18,false);else if(d.otherDescription)txt(d.otherDescription,660,298,16,false);
- txt(Number(d.others||0)>0?Number(d.others).toLocaleString('en-KE'):'',760,298,16,true);line(748,304,850,304,[.12,.12,.14],.65);txt('/=',850,298,18);
- // Amount in words and figures.
- txt('Total amount received in words:',60,337,18,true);
- const words=amountInWords(d.amount);
- txt(words.slice(0,67),290,337,17,false);
- if(words.length>67)txt(words.slice(67,134),95,371,16,false);
- line(92,379,590,379,[.12,.12,.14],.55);
- rect(620,312,260,72,[1,1,1],[.12,.12,.14]);
- txt('Total amount in figures',628,338,20,false);
- txt(money(d.amount),usingTemplate?690:628,370,20,true);
- // Payment method, receipt code and reference.
- txt('Payment method:',60,418,21,true);
- checkbox(220,395,mpesa);txt('M-Pesa/Airtel money',250,417,20,false);
- checkbox(492,395,bank);txt('Bank deposit',522,417,20,false);
- checkbox(705,395,other);txt('Others (specify)',735,417,18,false);
- txt(d.otherPaymentMethod||'',740,450,14,false);
- txt('Code:',208,454,18,false);txt(d.paymentCode||'—',252,454,18,true);line(250,460,477,460,[.12,.12,.14],.6);
- txt('Ref:',487,454,18,false);txt(d.paymentReference||'—',530,454,17,true);line(520,460,690,460,[.12,.12,.14],.6);
- // Period, payment date and closing balance.
- txt('Rental period:',60,510,22,true);txt(d.rentalPeriod||'—',220,510,19,false);line(220,518,475,518,[.12,.12,.14],.6);
- txt('Date paid:',505,510,20,false);txt(dateText,620,510,18,false);line(620,518,785,518,[.12,.12,.14],.6);
- txt('Balance due (Ksh):',60,558,22,true);txt(Number(d.balanceDue||0).toLocaleString('en-KE'),245,558,20,true);line(245,565,425,565,[.12,.12,.14],.6);
- txt('Landlord/Agent signature:',432,558,20,true);line(680,565,850,565,[.12,.12,.14],.7);
- txt('Note: cash payments not accepted',90,592,18,true);
- txt('With thanks',655,592,18,true);
- if(d.issuedBy)txt('Issued by: '+d.issuedBy,60,580,11,false,[.35,.35,.35]);
- if(d.reversed){rect(250,480,410,26,[1,.90,.90],[.72,.10,.10],true);txt('REVERSED — NOT VALID AS PROOF OF PAYMENT',260,500,16,true,[.65,.05,.05]);}
- const stream=(usingTemplate?'q 432 0 0 288 0 0 cm /Template Do Q'+nl:'')+ops.join(nl);
- const pageResources='<< /Font << /F1 5 0 R /F2 6 0 R >>'+(usingTemplate?' /XObject << /Template 7 0 R >>':'')+' >>';
- const objects=[
-  '<< /Type /Catalog /Pages 2 0 R >>',
-  '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
-  '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 432 288] /Resources '+pageResources+' /Contents 4 0 R >>',
-  '<< /Length '+Buffer.byteLength(stream)+' >>'+nl+'stream'+nl+stream+nl+'endstream',
-  '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
-  '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>'
- ];
- const objectBuffers=objects.map(v=>Buffer.from(v,'binary'));
- if(usingTemplate){
-  const paletteHex=templateImage.palette.toString('hex');
-  const head='<< /Type /XObject /Subtype /Image /Width '+templateImage.width+' /Height '+templateImage.height+' /ColorSpace [/Indexed /DeviceRGB '+(templateImage.palette.length/3-1)+' <'+paletteHex+'>] /BitsPerComponent '+templateImage.bitDepth+' /Filter /FlateDecode /DecodeParms << /Predictor 15 /Colors 1 /BitsPerComponent '+templateImage.bitDepth+' /Columns '+templateImage.width+' >> /Length '+templateImage.imageData.length+' >>'+nl+'stream'+nl;
-  objectBuffers.push(Buffer.concat([Buffer.from(head,'binary'),templateImage.imageData,Buffer.from(nl+'endstream','binary')]));
- }
- const parts=[Buffer.from('%PDF-1.4'+nl,'binary')],offsets=[0];let length=parts[0].length;
- for(let i=0;i<objectBuffers.length;i++){offsets.push(length);const part=Buffer.concat([Buffer.from((i+1)+' 0 obj'+nl,'binary'),objectBuffers[i],Buffer.from(nl+'endobj'+nl,'binary')]);parts.push(part);length+=part.length;}
- const xref=length,size=objectBuffers.length+1;let tail='xref'+nl+'0 '+size+nl+'0000000000 65535 f '+nl;
- for(let i=1;i<offsets.length;i++)tail+=String(offsets[i]).padStart(10,'0')+' 00000 n '+nl;
- tail+='trailer'+nl+'<< /Size '+size+' /Root 1 0 R >>'+nl+'startxref'+nl+xref+nl+'%%EOF';
- parts.push(Buffer.from(tail,'binary'));
- return Buffer.concat(parts);
-}
-
-function registerRentRoutes({app,pool,requireUser,requireReady,normPhone,darajaPost,payLimit,mpesaShortcode,callbackBaseUrl,callbackSecret}){
+function registerRentRoutes({app,pool,requireUser,requireReady,normPhone,darajaPost,payLimit,mpesaShortcode,callbackBaseUrl,callbackSecret,lookupOwnedMeter,validWaterAmount}){
  const customer=[requireUser,requireReady],admin='/api/admin/rent';
  app.get('/api/me/rent',...customer,wrap(async(req,res)=>{
   const l=await customerLease(pool,req.user);
   if(!l)return res.json({ok:true,lease:null,charges:[],payments:[],credit:0,arrears:0});
   await generateCharges(pool,l.id);
   const charges=(await pool.query('SELECT c.id,c.period_start,c.period_end,c.due_date,c.amount,(c.due_date<$2::date) AS overdue,COALESCE(sum(a.amount),0)::int paid,(c.amount-COALESCE(sum(a.amount),0))::int balance FROM rent_charges c LEFT JOIN rent_allocations a ON a.charge_id=c.id AND a.reversed_at IS NULL WHERE c.lease_id=$1 AND c.voided_at IS NULL GROUP BY c.id ORDER BY c.period_start DESC LIMIT 36',[l.id,todayNairobi()])).rows;
-  const payments=(await pool.query("SELECT p.id,p.amount,p.method,p.status,p.mpesa_receipt,p.external_reference,p.created_at,r.id receipt_id,r.receipt_number,r.status receipt_status FROM rent_payments p LEFT JOIN rent_receipts r ON r.payment_id=p.id WHERE p.lease_id=$1 AND p.method<>'credit_adjustment' ORDER BY p.created_at DESC LIMIT 50",[l.id])).rows;
+  const payments=(await pool.query("SELECT p.id,p.amount,p.method,p.status,p.mpesa_receipt,p.external_reference,p.created_at,r.id receipt_id,r.receipt_number,r.status receipt_status,cp.water_amount combined_water_amount,cp.total_amount combined_total_amount,cp.status combined_status,t.status water_status FROM rent_payments p LEFT JOIN rent_receipts r ON r.payment_id=p.id LEFT JOIN combined_payments cp ON cp.id=p.combined_payment_id LEFT JOIN transactions t ON t.id=cp.water_transaction_id WHERE p.lease_id=$1 AND p.method<>'credit_adjustment' ORDER BY p.created_at DESC LIMIT 50",[l.id])).rows;
   const credit=(await pool.query("SELECT GREATEST(0,COALESCE(sum(p.amount),0)-COALESCE((SELECT sum(a.amount) FROM rent_allocations a JOIN rent_payments x ON x.id=a.payment_id WHERE x.lease_id=$1 AND x.status IN ('confirmed','allocated') AND a.reversed_at IS NULL),0)-COALESCE((SELECT sum(amount) FROM rent_credit_refunds WHERE lease_id=$1 AND status IN ('approved','paid')),0)-COALESCE((SELECT sum(amount) FROM rent_credit_transfers WHERE from_lease_id=$1 AND status='posted'),0)-COALESCE((SELECT sum(amount) FROM rent_service_reallocations WHERE lease_id=$1 AND direction='rent_to_internet'),0)) n FROM rent_payments p WHERE p.lease_id=$1 AND p.status IN ('confirmed','allocated')",[l.id])).rows[0].n;
   const arrears=(await pool.query("SELECT COALESCE(sum(c.amount-COALESCE(a.paid,0)),0)::bigint n FROM rent_charges c LEFT JOIN (SELECT charge_id,sum(amount) paid FROM rent_allocations WHERE reversed_at IS NULL GROUP BY charge_id) a ON a.charge_id=c.id WHERE c.lease_id=$1 AND c.voided_at IS NULL AND c.due_date<$2::date AND c.amount>COALESCE(a.paid,0)",[l.id,todayNairobi()])).rows[0].n;
   const agreement=(await pool.query("SELECT id,title,version,issued_at,COALESCE(file_mime,CASE WHEN body LIKE 'MAURISKADE_AGREEMENT_FILE_V1%' THEN split_part(body,'|',2) END) AS file_mime,COALESCE(file_name,CASE WHEN body LIKE 'MAURISKADE_AGREEMENT_FILE_V1%' THEN split_part(body,'|',3) END) AS file_name FROM tenancy_agreements WHERE lease_id=$1 AND status='issued' AND (storage_path IS NOT NULL OR body LIKE 'MAURISKADE_AGREEMENT_FILE_V1%') ORDER BY version DESC LIMIT 1",[l.id])).rows[0]||null;
@@ -345,29 +236,86 @@ function registerRentRoutes({app,pool,requireUser,requireReady,normPhone,darajaP
    await pool.query('UPDATE rent_payments SET checkout_request_id=$2,merchant_request_id=$3,updated_at=now() WHERE id=$1',[id,j.CheckoutRequestID,j.MerchantRequestID||null]);res.json({ok:true,paymentId:id});
   }catch(e){console.error(new Date().toISOString(),'RENT_STK_PUSH_FAILED',{paymentId:id,phone:String(phone).slice(0,5)+'****'+String(phone).slice(-3),error:e.message});await pool.query("UPDATE rent_payments SET status='failed',notes=$2,updated_at=now() WHERE id=$1",[id,e.message]);res.status(502).json({ok:false,message:'Could not start the rent payment prompt. Please try again.'});}
  }));
+ app.post('/api/me/rent/pay-combined',...customer,...(payLimit?[payLimit]:[]),wrap(async(req,res)=>{
+  const rentAmount=Number(req.body&&req.body.rentAmount),waterAmount=Number(req.body&&req.body.waterAmount),phone=normPhone(req.body&&req.body.phone);
+  if(!Number.isSafeInteger(rentAmount)||rentAmount<1||rentAmount>1000000)return res.status(400).json({ok:false,message:'Enter a valid rent amount.'});
+  if(!Number.isSafeInteger(waterAmount)||waterAmount<60||waterAmount>20000)return res.status(400).json({ok:false,message:'Water payment must be a whole amount from KSh 60 to KSh 20,000.'});
+  if(!phone)return res.status(400).json({ok:false,message:'Enter a valid Safaricom number.'});
+  const l=await customerLease(pool,req.user);if(!l)return res.status(404).json({ok:false,message:'No active rent account is linked to this login.'});
+  const meter=String(req.user.meter_code||'');if(!meter||String(l.meter_code||'')!==meter)return res.status(403).json({ok:false,message:'This rent account is not linked to the signed-in Hydro meter. Combined payment is unavailable.'});
+  if(typeof validWaterAmount==='function'&&!validWaterAmount(waterAmount))return res.status(400).json({ok:false,message:'Enter a valid water top-up amount within the configured water payment limits.'});
+  if(typeof lookupOwnedMeter==='function'){let owned;try{owned=await lookupOwnedMeter(meter);}catch{return res.status(502).json({ok:false,message:'We could not verify the Hydro meter. Please try again shortly.'});}if(!owned)return res.status(409).json({ok:false,message:'Your Hydro meter is not currently available. Contact the property office.'});}
+  if((await pool.query("SELECT 1 FROM rent_settlements WHERE lease_id=$1 AND status='awaiting_approval'",[l.id])).rowCount)return res.status(409).json({ok:false,message:'Your final rent settlement is being reviewed. Please contact the property office before making another payment.'});
+  await generateCharges(pool,l.id);const total=rentAmount+waterAmount;if(!Number.isSafeInteger(total)||total>1020000)return res.status(400).json({ok:false,message:'Combined payment total is outside the allowed range.'});
+  const client=await pool.connect();let combinedId,rentPaymentId,waterTransactionId;
+  try{
+   await client.query('BEGIN');await client.query('SELECT pg_advisory_xact_lock(hashtext($1))',['combined:'+l.id]);await client.query('SELECT pg_advisory_xact_lock(hashtext($1))',['stk:'+meter]);
+   const pendingRent=(await client.query("SELECT 1 FROM rent_payments WHERE lease_id=$1 AND status='pending' AND created_at>now()-interval '2 minutes'",[l.id])).rowCount;
+   const pendingWater=(await client.query("SELECT 1 FROM transactions WHERE meter_number=$1 AND status='PENDING_PAYMENT' AND created_at>now()-interval '2 minutes'",[meter])).rowCount;
+   if(pendingRent||pendingWater){await client.query('ROLLBACK');return res.status(429).json({ok:false,message:'A rent or water payment prompt is already pending. Approve it or wait for it to expire before starting another.'});}
+   combinedId=(await client.query("INSERT INTO combined_payments(lease_id,meter_code,phone,rent_amount,water_amount,total_amount) VALUES($1,$2,$3,$4,$5,$6) RETURNING id",[l.id,meter,phone,rentAmount,waterAmount,total])).rows[0].id;
+   rentPaymentId=(await client.query("INSERT INTO rent_payments(lease_id,rent_account_ref,payer_phone,amount,requested_amount,method,status,combined_payment_id) VALUES($1,$2,$3,$4,$4,'mpesa_stk','pending',$5) RETURNING id",[l.id,l.rent_account_ref,phone,rentAmount,combinedId])).rows[0].id;
+   waterTransactionId=(await client.query("INSERT INTO transactions(meter_number,phone,amount,status,combined_payment_id) VALUES($1,$2,$3,'PENDING_PAYMENT',$4) RETURNING id",[meter,phone,waterAmount,combinedId])).rows[0].id;
+   await client.query('UPDATE combined_payments SET rent_payment_id=$2,water_transaction_id=$3 WHERE id=$1',[combinedId,rentPaymentId,waterTransactionId]);await client.query('COMMIT');
+  }catch(e){await client.query('ROLLBACK').catch(()=>{});throw e;}finally{client.release();}
+  try{
+   const stamp=new Date(Date.now()+10800000).toISOString().replace(/[-:T]/g,'').slice(0,14),pass=Buffer.from(String(mpesaShortcode)+process.env.MPESA_PASSKEY+stamp).toString('base64');
+   const j=await darajaPost('/mpesa/stkpush/v1/processrequest',{BusinessShortCode:mpesaShortcode,Password:pass,Timestamp:stamp,TransactionType:process.env.MPESA_TXN_TYPE||'CustomerPayBillOnline',Amount:total,PartyA:phone,PartyB:process.env.MPESA_PARTYB||mpesaShortcode,PhoneNumber:phone,CallBackURL:callbackBaseUrl.replace(/\/$/,'')+'/api/mpesa/callback/'+callbackSecret,AccountReference:String(l.rent_account_ref).slice(0,12),TransactionDesc:'Rent and water'});
+   if(String(j.ResponseCode)!=='0'||!j.CheckoutRequestID)throw new Error(j.errorMessage||j.ResponseDescription||'M-Pesa rejected the request.');
+   await pool.query('UPDATE combined_payments SET checkout_request_id=$2,merchant_request_id=$3,updated_at=now() WHERE id=$1',[combinedId,j.CheckoutRequestID,j.MerchantRequestID||null]);
+   await pool.query('UPDATE rent_payments SET checkout_request_id=$2,merchant_request_id=$3,updated_at=now() WHERE id=$1',[rentPaymentId,j.CheckoutRequestID,j.MerchantRequestID||null]);
+   await pool.query('UPDATE transactions SET checkout_request_id=$2,merchant_request_id=$3,updated_at=now() WHERE id=$1',[waterTransactionId,j.CheckoutRequestID,j.MerchantRequestID||null]);
+   res.json({ok:true,combinedPaymentId:combinedId});
+  }catch(e){
+   console.error(new Date().toISOString(),'COMBINED_STK_PUSH_FAILED',{combinedPaymentId:combinedId,error:e.message});
+   await pool.query("UPDATE combined_payments SET status='failed',failure_reason=$2,updated_at=now() WHERE id=$1 AND status='pending'",[combinedId,e.message]);
+   await pool.query("UPDATE rent_payments SET status='failed',notes=$2,updated_at=now() WHERE id=$1 AND status='pending'",[rentPaymentId,e.message]);
+   await pool.query("UPDATE transactions SET status='FAILED',result_desc=$2,updated_at=now() WHERE id=$1 AND status='PENDING_PAYMENT'",[waterTransactionId,e.message]);
+   res.status(502).json({ok:false,message:'Could not start the combined payment prompt. Please try again.'});
+  }
+ }));
+ app.get('/api/me/rent/combined-payment/:id',...customer,wrap(async(req,res)=>{
+  const lease=await customerLease(pool,req.user);
+  const p=lease?(await pool.query(`SELECT cp.id,cp.status,cp.rent_amount,cp.water_amount,cp.total_amount,cp.mpesa_receipt,cp.failure_reason,COALESCE(cp.paid_at,cp.created_at) created_at,rr.id receipt_id,t.status water_status,t.token,t.water_volume
+    FROM combined_payments cp JOIN rent_payments rp ON rp.id=cp.rent_payment_id LEFT JOIN rent_receipts rr ON rr.payment_id=rp.id
+    LEFT JOIN transactions t ON t.id=cp.water_transaction_id WHERE cp.id=$1 AND cp.lease_id=$2`,[req.params.id,lease.id])).rows[0]:null;
+  if(!p)return res.status(404).json({ok:false,message:'Combined payment not found.'});res.json({ok:true,payment:p});
+ }));
  app.get('/api/me/rent/payment/:id',...customer,wrap(async(req,res)=>{const lease=await customerLease(pool,req.user);const p=lease?(await pool.query('SELECT id,status,amount,mpesa_receipt,created_at FROM rent_payments WHERE id=$1 AND lease_id=$2',[req.params.id,lease.id])).rows[0]:null;if(!p)return res.status(404).json({ok:false,message:'Rent payment not found.'});res.json({ok:true,payment:p});}));
  app.get('/api/me/rent/receipt/:id',...customer,wrap(async(req,res)=>{
-  const lease=await customerLease(pool,req.user);const p=lease?(await pool.query('SELECT p.*,r.receipt_number,r.status receipt_status,l.tenant_name,l.unit_label,l.rent_account_ref FROM rent_payments p JOIN rent_receipts r ON r.payment_id=p.id JOIN rent_leases l ON l.id=p.lease_id WHERE r.id=$1 AND l.id=$2',[req.params.id,lease.id])).rows[0]:null;if(!p)return res.status(404).send('Receipt not found');
+  const lease=await customerLease(pool,req.user);const p=lease?(await pool.query(`SELECT p.*,r.receipt_number,r.status receipt_status,l.tenant_name,l.unit_label,l.rent_account_ref,cp.water_amount combined_water_amount,cp.meter_code combined_meter_code,m.water_account_ref,t.status water_status,t.token water_token,t.water_volume,t.hydro_recharge_no FROM rent_payments p JOIN rent_receipts r ON r.payment_id=p.id JOIN rent_leases l ON l.id=p.lease_id LEFT JOIN combined_payments cp ON cp.id=p.combined_payment_id LEFT JOIN meters m ON m.meter_code=cp.meter_code LEFT JOIN transactions t ON t.id=cp.water_transaction_id WHERE r.id=$1 AND l.id=$2`,[req.params.id,lease.id])).rows[0]:null;if(!p)return res.status(404).send('Receipt not found');
   const allocations=(await pool.query('SELECT c.period_start,c.period_end,a.amount FROM rent_allocations a JOIN rent_charges c ON c.id=a.charge_id WHERE a.payment_id=$1 AND a.reversed_at IS NULL ORDER BY c.period_start',[p.id])).rows;
   const allocated=allocations.reduce((n,a)=>n+Number(a.amount),0);
   const due=(await pool.query("SELECT GREATEST(0,COALESCE(sum(c.amount-COALESCE(a.paid,0)),0))::int balance FROM rent_charges c LEFT JOIN (SELECT charge_id,sum(amount) paid FROM rent_allocations WHERE reversed_at IS NULL GROUP BY charge_id) a ON a.charge_id=c.id WHERE c.lease_id=$1 AND c.voided_at IS NULL",[p.lease_id])).rows[0].balance;
-  const rentalPeriod=allocations.length?dateOnly(allocations[0].period_start)+' to '+dateOnly(allocations[allocations.length-1].period_end):'Rent account credit';
-  const pdf=makeOfficialRentReceiptPdf({receiptNumber:p.receipt_number,tenantName:p.tenant_name,unitLabel:p.unit_label,amount:p.amount,monthlyRent:allocated,waterBill:0,rentDeposit:0,garbageFees:0,securityFees:0,others:0,paymentMethod:p.method,paymentCode:p.mpesa_receipt||'',paymentReference:p.external_reference||p.rent_account_ref,rentalPeriod,paidAt:p.transaction_time||p.created_at,balanceDue:due,issuedBy:req.adminActor?.displayName||'Mauriskade Management',reversed:p.status==='reversed'||p.receipt_status==='reversed'});
+  const combined=Number(p.combined_water_amount||0)>0;const pdf=makeReceiptPdf([combined?'COMBINED RENT & WATER PAYMENT RECEIPT':'RENT PAYMENT RECEIPT','Receipt: '+p.receipt_number,'Tenant: '+p.tenant_name,'Unit: '+p.unit_label,'Rent account: '+p.rent_account_ref,...(combined?['Water account: '+(p.water_account_ref||'—'),'Hydro meter: '+(p.combined_meter_code||'—')]:[]),'Rent amount received: KSh '+Number(p.amount).toLocaleString('en-KE'),...(combined?['Water amount received: KSh '+Number(p.combined_water_amount).toLocaleString('en-KE'),'Water token status: '+(p.water_status||'pending'),...(p.water_token?['STS token: '+p.water_token]:[]),...(p.water_volume!=null?['Water volume: '+Number(p.water_volume).toFixed(2)+' m³']:[]),...(p.hydro_recharge_no?['Hydro recharge reference: '+p.hydro_recharge_no]:[])]:[]),'Amount received: KSh '+Number(p.amount+(p.combined_water_amount||0)).toLocaleString('en-KE'),'M-Pesa receipt: '+(p.mpesa_receipt||'Recorded'),'Payment date: '+new Date(p.transaction_time||p.created_at).toLocaleString('en-KE',{timeZone:'Africa/Nairobi'}),'Rent allocation: KSh '+allocated.toLocaleString('en-KE'),'Rent balance: KSh '+Number(due).toLocaleString('en-KE'),'Status: '+(p.status==='reversed'||p.receipt_status==='reversed'?'REVERSED':'M-Pesa payment confirmed')]);
   res.setHeader('Content-Type','application/pdf');
   res.setHeader('Content-Disposition','attachment; filename="'+p.receipt_number+'.pdf"');
   res.send(pdf);
  }));
+ app.get(admin+'/water-transactions/:id/receipt',wrap(async(req,res)=>{
+  const t=(await pool.query(`SELECT t.*,m.tenant_name,m.flat,m.water_account_ref,cp.rent_payment_id,rr.id combined_receipt_id
+   FROM transactions t JOIN meters m ON m.meter_code=t.meter_number LEFT JOIN combined_payments cp ON cp.id=t.combined_payment_id
+   LEFT JOIN rent_receipts rr ON rr.payment_id=cp.rent_payment_id WHERE t.id=$1`,[req.params.id])).rows[0];
+  if(!t||t.status!=='TOKEN_ISSUED')return res.status(404).send('Verified water payment receipt not found');
+  if(t.combined_receipt_id)return res.redirect(302,'/api/admin/rent/receipts/'+encodeURIComponent(t.combined_receipt_id)+'/pdf');
+  const pdf=makeReceiptPdf(['WATER PAYMENT RECEIPT','Receipt / M-Pesa code: '+(t.mpesa_receipt||'Recorded'),'Tenant: '+(t.tenant_name||'Customer'),'Unit: '+(t.flat||'—'),'Water account: '+(t.water_account_ref||'—'),'Meter: '+t.meter_number,'Amount received: KSh '+Number(t.amount).toLocaleString('en-KE'),'Water issued: '+(t.water_volume==null?'Verified in Hydro':Number(t.water_volume).toFixed(2)+' m3'),'Hydro recharge reference: '+(t.hydro_recharge_no||'—'),'STS token: '+(t.token||'—'),'Payment date: '+new Date(t.paid_at||t.created_at).toLocaleString('en-KE',{timeZone:'Africa/Nairobi'}),'Status: M-Pesa confirmed; Hydro recharge verified']);
+  res.setHeader('Content-Type','application/pdf');res.setHeader('Content-Disposition','inline; filename="Mauriskade-Water-Receipt-'+t.id+'.pdf"');res.send(pdf);
+ }));
+ app.get(admin+'/combined-payments',wrap(async(_req,res)=>{
+  const items=(await pool.query(`SELECT cp.id,cp.rent_payment_id,cp.water_transaction_id,COALESCE(cp.paid_at,cp.created_at) created_at,cp.status,rp.status rent_status,cp.rent_amount,cp.water_amount,cp.total_amount,cp.mpesa_receipt,cp.failure_reason,l.tenant_name,l.unit_label,l.rent_account_ref,cp.meter_code,t.status water_status,t.token,rr.receipt_number FROM combined_payments cp JOIN rent_leases l ON l.id=cp.lease_id LEFT JOIN rent_payments rp ON rp.id=cp.rent_payment_id LEFT JOIN transactions t ON t.id=cp.water_transaction_id LEFT JOIN rent_receipts rr ON rr.payment_id=cp.rent_payment_id ORDER BY cp.created_at DESC LIMIT 300`)).rows;
+  res.json({ok:true,items});
+ }));
  app.get(admin+'/receipts',wrap(async(_req,res)=>{
-  const items=(await pool.query(`SELECT r.id receipt_id,r.receipt_number,r.issued_at,r.status receipt_status,p.id payment_id,p.amount,p.method,p.status payment_status,p.mpesa_receipt,p.external_reference,p.transaction_time,p.created_at,l.tenant_name,l.unit_label,l.rent_account_ref FROM rent_receipts r JOIN rent_payments p ON p.id=r.payment_id LEFT JOIN rent_leases l ON l.id=p.lease_id ORDER BY r.issued_at DESC LIMIT 500`)).rows;
+  const items=(await pool.query(`SELECT r.id receipt_id,r.receipt_number,r.issued_at,r.status receipt_status,p.id payment_id,p.amount,p.method,p.status payment_status,p.mpesa_receipt,p.external_reference,p.transaction_time,p.created_at,l.tenant_name,l.unit_label,l.rent_account_ref,cp.water_amount combined_water_amount,cp.status combined_status FROM rent_receipts r JOIN rent_payments p ON p.id=r.payment_id LEFT JOIN rent_leases l ON l.id=p.lease_id LEFT JOIN combined_payments cp ON cp.id=p.combined_payment_id ORDER BY r.issued_at DESC LIMIT 500`)).rows;
   res.json({ok:true,items});
  }));
  app.get(admin+'/receipts/:id/pdf',wrap(async(req,res)=>{
-  const p=(await pool.query(`SELECT p.*,r.id receipt_id,r.receipt_number,r.status receipt_status,l.tenant_name,l.unit_label,l.rent_account_ref FROM rent_receipts r JOIN rent_payments p ON p.id=r.payment_id LEFT JOIN rent_leases l ON l.id=p.lease_id WHERE r.id=$1`,[req.params.id])).rows[0];
-  if(!p)return res.status(404).send('Official receipt not found');
+  const p=(await pool.query(`SELECT p.*,r.id receipt_id,r.receipt_number,r.status receipt_status,l.tenant_name,l.unit_label,l.rent_account_ref,cp.water_amount combined_water_amount,cp.meter_code combined_meter_code,m.water_account_ref,t.status water_status,t.token water_token,t.water_volume,t.hydro_recharge_no FROM rent_receipts r JOIN rent_payments p ON p.id=r.payment_id LEFT JOIN rent_leases l ON l.id=p.lease_id LEFT JOIN combined_payments cp ON cp.id=p.combined_payment_id LEFT JOIN meters m ON m.meter_code=cp.meter_code LEFT JOIN transactions t ON t.id=cp.water_transaction_id WHERE r.id=$1`,[req.params.id])).rows[0];
+  if(!p)return res.status(404).send('Payment receipt not found');
   const allocations=(await pool.query('SELECT c.period_start,c.period_end,a.amount FROM rent_allocations a JOIN rent_charges c ON c.id=a.charge_id WHERE a.payment_id=$1 AND a.reversed_at IS NULL ORDER BY c.period_start',[p.id])).rows;
   const allocated=allocations.reduce((n,a)=>n+Number(a.amount),0);
   const due=(await pool.query("SELECT GREATEST(0,COALESCE(sum(c.amount-COALESCE(a.paid,0)),0))::int balance FROM rent_charges c LEFT JOIN (SELECT charge_id,sum(amount) paid FROM rent_allocations WHERE reversed_at IS NULL GROUP BY charge_id) a ON a.charge_id=c.id WHERE c.lease_id=$1 AND c.voided_at IS NULL",[p.lease_id])).rows[0].balance;
-  const pdf=makeOfficialRentReceiptPdf({receiptNumber:p.receipt_number,tenantName:p.tenant_name,unitLabel:p.unit_label,amount:p.amount,monthlyRent:allocated,waterBill:0,rentDeposit:0,garbageFees:0,securityFees:0,others:0,paymentMethod:p.method,paymentCode:p.mpesa_receipt||'',paymentReference:p.external_reference||p.rent_account_ref,rentalPeriod:allocations.length?dateOnly(allocations[0].period_start)+' to '+dateOnly(allocations[allocations.length-1].period_end):'Rent account credit',paidAt:p.transaction_time||p.created_at,balanceDue:due,issuedBy:req.adminActor?.displayName||'Mauriskade Management',reversed:p.status==='reversed'||p.receipt_status==='reversed'});
+  const combined=Number(p.combined_water_amount||0)>0;const pdf=makeReceiptPdf([combined?'COMBINED RENT & WATER PAYMENT RECEIPT':'RENT PAYMENT RECEIPT','Receipt: '+p.receipt_number,'Tenant: '+p.tenant_name,'Unit: '+p.unit_label,'Rent account: '+p.rent_account_ref,...(combined?['Water account: '+(p.water_account_ref||'—'),'Hydro meter: '+(p.combined_meter_code||'—')]:[]),'Rent amount received: KSh '+Number(p.amount).toLocaleString('en-KE'),...(combined?['Water amount received: KSh '+Number(p.combined_water_amount).toLocaleString('en-KE'),'Water token status: '+(p.water_status||'pending'),...(p.water_token?['STS token: '+p.water_token]:[]),...(p.water_volume!=null?['Water volume: '+Number(p.water_volume).toFixed(2)+' m³']:[]),...(p.hydro_recharge_no?['Hydro recharge reference: '+p.hydro_recharge_no]:[])]:[]),'Amount received: KSh '+Number(p.amount+(p.combined_water_amount||0)).toLocaleString('en-KE'),'M-Pesa receipt: '+(p.mpesa_receipt||'Recorded'),'Payment date: '+new Date(p.transaction_time||p.created_at).toLocaleString('en-KE',{timeZone:'Africa/Nairobi'}),'Rent allocation: KSh '+allocated.toLocaleString('en-KE'),'Rent balance: KSh '+Number(due).toLocaleString('en-KE'),'Status: '+(p.status==='reversed'||p.receipt_status==='reversed'?'REVERSED':'M-Pesa payment confirmed')]);
   if(p.status==='reversed'||p.receipt_status==='reversed')res.setHeader('X-Receipt-Status','REVERSED');
   res.setHeader('Content-Type','application/pdf');res.setHeader('Content-Disposition','inline; filename="'+p.receipt_number+'.pdf"');res.send(pdf);
  }));
@@ -652,4 +600,4 @@ async function processRentC2B(pool,b){
  return {duplicate:!p,matched:!!l};
 }
 
-module.exports={registerRentRoutes,processRentStkCallback,processRentC2B,generateCharges,allocateRentPayment,createReceipt,makeReceiptPdf,makeOfficialRentReceiptPdf,amountInWords,validDate,validRentReference,addMonths,dueDate};
+module.exports={registerRentRoutes,processRentStkCallback,processRentC2B,generateCharges,allocateRentPayment,createReceipt,makeReceiptPdf,validDate,validRentReference,addMonths,dueDate};
