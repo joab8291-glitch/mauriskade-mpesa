@@ -1101,7 +1101,7 @@ document.addEventListener('click',function(event){const button=event.target.clos
     e.preventDefault();const amount=Number($('#rentPayAmount').value),phone=$('#rentPayPhone').value;
     if(!Number.isSafeInteger(amount)||amount<1)return msg('#rentPayMsg','Enter a valid rent amount.',true);
     const btn=$('#rentPayBtn');busy(btn,true,'Sending prompt…');
-    try{const j=await post('/api/me/rent/pay',{amount,phone});msg('#rentPayMsg','Rent payment prompt sent. Approve it on your phone.');pollRentPayment(j.paymentId);}
+    try{const j=await post('/api/me/rent/pay',{amount,phone});msg('#rentPayMsg',j.status==='review'?'We could not confirm whether Safaricom sent the prompt. Check your phone and do not pay again.':'Rent payment prompt sent. Approve it on your phone.');pollRentPayment(j.paymentId);}
     catch(err){msg('#rentPayMsg',err.message,true);}finally{busy(btn,false);}
   });
   const combinedMoney=()=>{const total=(Number($('#combinedRentAmount').value)||0)+(Number($('#combinedWaterAmount').value)||0);$('#combinedTotal').textContent='KSh '+fmt(total);};
@@ -1111,7 +1111,7 @@ document.addEventListener('click',function(event){const button=event.target.clos
     if(!Number.isSafeInteger(rentAmount)||rentAmount<1)return msg('#combinedPayMsg','Enter a valid rent amount.',true);
     if(!Number.isSafeInteger(waterAmount)||waterAmount<60||waterAmount>20000)return msg('#combinedPayMsg','Water amount must be between KSh 60 and KSh 20,000.',true);
     const btn=$('#combinedPayBtn');busy(btn,true,'Sending one prompt…');
-    try{const j=await post('/api/me/rent/pay-combined',{rentAmount,waterAmount,phone});msg('#combinedPayMsg','One M-Pesa prompt sent for KSh '+fmt(rentAmount+waterAmount)+'. Approve it on your phone.');pollCombinedPayment(j.combinedPaymentId);}
+    try{const j=await post('/api/me/rent/pay-combined',{rentAmount,waterAmount,phone});msg('#combinedPayMsg',j.status==='review'?'We could not confirm whether Safaricom sent the prompt. Check your phone and do not pay again.':'One M-Pesa prompt sent for KSh '+fmt(rentAmount+waterAmount)+'. Approve it on your phone.');pollCombinedPayment(j.combinedPaymentId);}
     catch(err){msg('#combinedPayMsg',err.message,true);}finally{busy(btn,false);}
   });
   function combinedPayMessage(text,receiptId,isErr=false,token=''){
@@ -1143,7 +1143,7 @@ document.addEventListener('click',function(event){const button=event.target.clos
       try{const j=await api('/api/me/rent/payment/'+encodeURIComponent(id));const p=j.payment;
         if(p.status==='allocated'||p.status==='confirmed'){msg('#rentPayMsg','Rent payment confirmed. Receipt '+(p.mpesa_receipt||'recorded')+'.');$('#rentPayAmount').value='';await loadRentAccount();return;}
         if(p.status==='failed'){msg('#rentPayMsg','M-Pesa payment was not completed. You can try again.',true);await loadRentAccount();return;}
-        if(p.status==='review'){msg('#rentPayMsg','Payment received but needs verification. Do not pay again; contact the property office.',true);await loadRentAccount();return;}
+        if(p.status==='review'){msg('#rentPayMsg',String(p.notes||'').startsWith('STK request outcome uncertain')?'We could not confirm whether Safaricom sent the prompt. Check your phone and do not pay again; contact the property office.':'Payment received but needs verification. Do not pay again; contact the property office.',true);await loadRentAccount();return;}
       }catch(err){if(err.status===401)return sessionEnded();}
     }
     msg('#rentPayMsg','Payment is still being confirmed. Refresh your rent account shortly; do not pay again.');
@@ -1310,7 +1310,7 @@ document.addEventListener('click',function(event){const button=event.target.clos
     busy(btn, true, 'Sending prompt…');
     try {
       const j = await post('/api/pay', { phone, amount });
-      showWait('waiting_for_payment', { meter: me.meterCode, amount });
+      if(j.status==='review')showWait('processing',{meter:me.meterCode,amount,stage:'review',uncertain:true});else showWait('waiting_for_payment', { meter: me.meterCode, amount });
       startPolling(j.transactionId);
     } catch (err) {
       if (err.status === 401) return sessionEnded();
@@ -1339,8 +1339,8 @@ document.addEventListener('click',function(event){const button=event.target.clos
       body.textContent = j.reason || 'M-Pesa could not complete the payment. No money was taken.';
       retry.hidden = false;
     } else if (j.stage === 'review') {
-      title.textContent = 'Payment received. We are checking this top-up';
-      body.textContent = 'We could not issue the token automatically. Contact ' + cfg.businessName + ' with M-Pesa receipt ' + (j.receipt || '(sent by SMS)') + '. Do not pay again.';
+      title.textContent = j.uncertain ? 'We could not confirm the M-Pesa prompt' : 'Payment received. We are checking this top-up';
+      body.textContent = j.uncertain ? 'Check your phone for a prompt or M-Pesa confirmation. Do not start another payment. Contact ' + cfg.businessName + ' so the request can be reconciled.' : 'We could not issue the token automatically. Contact ' + cfg.businessName + ' with M-Pesa receipt ' + (j.receipt || '(sent by SMS)') + '. Do not pay again.';
     } else if (j.stage === 'delayed') {
       title.textContent = 'Payment received. Your token is taking longer than usual';
       body.textContent = 'Keep this page open, or come back to it from your recent top-ups. You do not need to pay again.';

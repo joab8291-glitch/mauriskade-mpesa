@@ -71,7 +71,8 @@ function staffRouteAllowed(role, method, path) {
   /^\/rent\/settlements\/[^/]+$/,
   /^\/rent\/payment-plans\/[^/]+$/,
   /^\/rent\/disputes\/[^/]+$/,
-  /^\/rent\/service-payments\/[^/]+$/
+  /^\/rent\/service-payments\/[^/]+$/,
+  /^\/rent\/combined-payments\/[^/]+\/reconcile$/
  ];
  const patchAllowed=[
   /^\/rent\/payments\/reports\/[^/]+$/,

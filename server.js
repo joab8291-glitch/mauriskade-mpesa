@@ -114,6 +114,7 @@ function validAmount(a) {
 
 function failReason(desc) {
   const d = String(desc || '').toLowerCase();
+  if (d.includes('stk push unconfirmed')) return 'We could not confirm whether Safaricom sent the prompt. Check your phone and do not pay again; contact the property office for reconciliation.';
   if (d.includes('cancel')) return 'You cancelled the payment on your phone.';
   if (d.includes('insufficient') || d.includes('balance')) return 'Your M-Pesa balance was too low for this payment.';
   if (d.includes('timeout') || d.includes('timed out') || d.includes('did not') || d.includes('unreachable') || d.includes('cannot be reached')) {
@@ -420,11 +421,11 @@ async function startPayment({ meter, phone, amount }) {
     await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`stk:${meter}`]);
     const dup = await client.query(
       `SELECT 1 FROM transactions
-        WHERE meter_number=$1 AND status='PENDING_PAYMENT' AND created_at > now() - interval '2 minutes'`,
-      [meter]);
+        WHERE meter_number=$1 AND (status IN ('PENDING_PAYMENT','NEEDS_REVIEW') OR (status='FAILED' AND result_desc LIKE $2))`,
+      [meter, `${UNCONFIRMED_STK}%`]);
     if (dup.rowCount) {
       await client.query('ROLLBACK');
-      return { status: 429, body: { ok: false, message: 'A payment prompt is already open for this meter. Approve it on your phone or wait a minute.' } };
+      return { status: 429, body: { ok: false, message: 'A previous water payment is still awaiting confirmation or review. Do not pay again until it is reconciled by the property office.' } };
     }
     const ins = await client.query(
       `INSERT INTO transactions (meter_number, phone, amount) VALUES ($1,$2,$3) RETURNING id`,
@@ -444,11 +445,13 @@ async function startPayment({ meter, phone, amount }) {
   } catch (e) {
     const unconfirmed = e.definite !== true;
     log('STK_PUSH_FAILED', { transactionId: id, unconfirmed, meter: String(meter).slice(-4), phone: String(phone).slice(0, 5) + '****' + String(phone).slice(-3), error: e.message });
-    await pool.query(`UPDATE transactions SET status='FAILED', result_desc=$2, updated_at=now() WHERE id=$1`,
+    await pool.query(`UPDATE transactions SET status='FAILED', result_desc=$2, updated_at=now() WHERE id=$1 AND status='PENDING_PAYMENT'`,
       [id, `${unconfirmed ? UNCONFIRMED_STK : 'stk push error'}: ${e.message}`]);
-    return { status: 502, body: { ok: false, message: unconfirmed
-      ? 'We could not confirm that the M-Pesa prompt was sent. If a prompt appears on your phone, approve it and your token will still be issued. Otherwise try again in a minute.'
-      : 'M-Pesa could not start this payment. Please check the number and try once more. If it still fails, contact the property office.' } };
+    const latest = (await pool.query('SELECT status FROM transactions WHERE id=$1', [id])).rows[0];
+    if (latest && ['PAID','ISSUING','RETRY','TOKEN_ISSUED'].includes(latest.status)) return { status: 200, body: { ok: true, transactionId: id, recovered: true } };
+    return { status: unconfirmed ? 202 : 502, body: { ok: unconfirmed, transactionId: id, status: unconfirmed ? 'review' : 'failed', message: unconfirmed
+      ? 'We could not confirm whether Safaricom sent the prompt. Check your phone and do not start another payment. The request is held for callback or staff reconciliation.'
+      : 'Safaricom rejected the water payment request. No payment was started. You may try again.' } };
   }
 
   await pool.query(
@@ -467,19 +470,27 @@ async function startPayment({ meter, phone, amount }) {
 // it to the recent transaction for the same phone and amount that is still missing an id.
 async function adoptUnmatchedCallback(checkoutId, phone, amount) {
   if (!phone || !Number.isInteger(amount)) return false;
-  const r = await pool.query(
-    `UPDATE transactions
-        SET checkout_request_id=$1, status='PENDING_PAYMENT', result_desc=NULL, updated_at=now()
-      WHERE id = (
-        SELECT id FROM transactions
-         WHERE checkout_request_id IS NULL AND phone=$2 AND amount=$3
-           AND created_at > now() - interval '15 minutes'
-           AND (status='PENDING_PAYMENT' OR (status='FAILED' AND result_desc LIKE $4))
-         ORDER BY created_at DESC LIMIT 1
-         FOR UPDATE SKIP LOCKED)
-      RETURNING id`,
-    [checkoutId, phone, amount, `${UNCONFIRMED_STK}%`]);
-  return r.rowCount > 0;
+  const client = await pool.connect(); let adopted = false;
+  try {
+    await client.query('BEGIN');
+    const candidates = (await client.query(
+      `SELECT id FROM transactions WHERE checkout_request_id IS NULL AND phone=$1 AND amount=$2
+         AND created_at > now() - interval '24 hours'
+         AND (status='PENDING_PAYMENT' OR (status='FAILED' AND result_desc LIKE $3))
+       ORDER BY created_at DESC LIMIT 2 FOR UPDATE`,
+      [phone, amount, `${UNCONFIRMED_STK}%`])).rows;
+    if (candidates.length === 1) {
+      const r = await client.query(
+        `UPDATE transactions SET checkout_request_id=$2,status='PENDING_PAYMENT',result_desc=NULL,updated_at=now()
+          WHERE id=$1 AND checkout_request_id IS NULL AND phone=$3 AND amount=$4
+            AND (status='PENDING_PAYMENT' OR (status='FAILED' AND result_desc LIKE $5)) RETURNING id`,
+        [candidates[0].id, checkoutId, phone, amount, `${UNCONFIRMED_STK}%`]);
+      adopted = r.rowCount === 1;
+    }
+    await client.query('COMMIT');
+  } catch (e) { await client.query('ROLLBACK').catch(() => {}); throw e; }
+  finally { client.release(); }
+  return adopted;
 }
 
 /* ------------------------- token issuing (core) ------------------------- */
@@ -748,10 +759,12 @@ app.get('/api/pay/:id', requireUser, requireReady, pollLimit, wrap(async (req, r
     }
   }
 
+  const uncertainStk = t.status === 'FAILED' && String(t.result_desc || '').startsWith(UNCONFIRMED_STK);
   res.json({
     ok: true,
-    status: viewOf(t.status),
-    stage: stageOf(t.status),
+    status: uncertainStk ? 'processing' : viewOf(t.status),
+    stage: uncertainStk ? 'review' : stageOf(t.status),
+    uncertain: uncertainStk,
     meter: t.meter_number,
     amount: t.amount,
     receipt: t.mpesa_receipt || undefined,
@@ -795,7 +808,7 @@ app.get('/api/me/transactions/:id/receipt', requireUser, requireReady, wrap(asyn
 
 app.get('/api/me/transactions', requireUser, requireReady, wrap(async (req, res) => {
   const { rows } = await pool.query(
-    `SELECT t.id,t.status,t.amount,t.token,t.mpesa_receipt,t.water_volume,COALESCE(t.paid_at,t.created_at) created_at,t.combined_payment_id,rr.id combined_receipt_id
+    `SELECT t.id,t.status,t.amount,t.token,t.mpesa_receipt,t.water_volume,t.result_desc,COALESCE(t.paid_at,t.created_at) created_at,t.combined_payment_id,rr.id combined_receipt_id
        FROM transactions t LEFT JOIN combined_payments cp ON cp.id=t.combined_payment_id
        LEFT JOIN rent_receipts rr ON rr.payment_id=cp.rent_payment_id
        WHERE t.meter_number=$1 ORDER BY t.created_at DESC LIMIT 20`, [req.user.meter_code]);
@@ -805,8 +818,8 @@ app.get('/api/me/transactions', requireUser, requireReady, wrap(async (req, res)
       id: t.id,
       combined: !!t.combined_payment_id,
       combinedReceiptId: t.combined_receipt_id || undefined,
-      status: viewOf(t.status),
-      stage: stageOf(t.status),
+      status: t.status === 'FAILED' && String(t.result_desc || '').startsWith(UNCONFIRMED_STK) ? 'processing' : viewOf(t.status),
+      stage: t.status === 'FAILED' && String(t.result_desc || '').startsWith(UNCONFIRMED_STK) ? 'review' : stageOf(t.status),
       amount: t.amount,
       receipt: t.mpesa_receipt || undefined,
       token: t.status === 'TOKEN_ISSUED' ? t.token : undefined,
@@ -891,7 +904,7 @@ app.post('/api/mpesa/callback/:secret', async (req, res) => {
       }
     }
 
-    if (claim.rows[0] && claim.rows[0].status === 'PAID') await issueToken(claim.rows[0].id);
+    if (claim.rows[0] && claim.rows[0].status === 'PAID') await issueToken(claim.rows[0].id, true);
   } catch (e) {
     log('callback processing error', e.message); // the reconciler picks it up via STK query
   }
@@ -1043,7 +1056,7 @@ app.use('/api/admin', (req, res, next) => {
 });
 
 registerRentRoutes({ app, pool, requireUser, requireReady, normPhone, darajaPost, payLimit,
-  mpesaShortcode: MPESA_SHORTCODE, callbackBaseUrl: CALLBACK_BASE_URL, callbackSecret: CALLBACK_SECRET, lookupOwnedMeter, validWaterAmount: validAmount });
+  mpesaShortcode: MPESA_SHORTCODE, callbackBaseUrl: CALLBACK_BASE_URL, callbackSecret: CALLBACK_SECRET, lookupOwnedMeter, validWaterAmount: validAmount, issueWaterToken: issueToken });
 registerRentWorkflowRoutes({ app, pool, env: process.env });
 
 app.get('/api/admin/summary', wrap(async (_req, res) => {
@@ -1578,7 +1591,7 @@ async function worker() {
     //     Nothing was sent to Hydro yet, so issuing now is safe.
     const stuckPaid = await pool.query(
       `SELECT id FROM transactions WHERE status='PAID' AND updated_at < now() - interval '1 minute' LIMIT 10`);
-    for (const r of stuckPaid.rows) await issueToken(r.id);
+    for (const r of stuckPaid.rows) await issueToken(r.id, true);
 
     // 0b. Stuck in ISSUING: the process stopped while the Hydro call was in flight. A token may or
     //     may not exist, so a person checks the Hydro records instead of us retrying blindly.
@@ -1589,7 +1602,7 @@ async function worker() {
     // 1. retry transactions Hydro told us to retry
     const due = await pool.query(
       `SELECT id FROM transactions WHERE status='RETRY' AND next_retry_at <= now() LIMIT 10`);
-    for (const r of due.rows) await issueToken(r.id);
+    for (const r of due.rows) await issueToken(r.id, true);
 
     // 2. callback never arrived? ask Daraja directly
     const stale = await pool.query(
@@ -1606,7 +1619,7 @@ async function worker() {
           const c = await pool.query(
             `UPDATE transactions SET status='PAID', paid_at=now(), updated_at=now()
               WHERE id=$1 AND status='PENDING_PAYMENT' RETURNING id`, [r.id]);
-          if (c.rows[0]) await issueToken(r.id);
+          if (c.rows[0]) await issueToken(r.id, true);
         } else {
           await pool.query(
             `UPDATE transactions SET status='FAILED', result_desc=$2, updated_at=now()
