@@ -202,6 +202,7 @@ async function processRentStkCallback(pool,checkoutId,cb,issueWaterToken){
     await client.query("UPDATE rent_payments SET mpesa_receipt=$2,raw_payload=$3,notes=NULL,payer_phone=COALESCE($4,payer_phone),updated_at=now() WHERE id=$1 AND status IN ('confirmed','allocated') AND mpesa_receipt IS NULL",[locked.rent_payment_id,receipt,JSON.stringify(cb),items.PhoneNumber?String(items.PhoneNumber):null]);
     await client.query("UPDATE transactions SET mpesa_receipt=$2,updated_at=now() WHERE id=$1 AND status IN ('PAID','ISSUING','RETRY','TOKEN_ISSUED') AND mpesa_receipt IS NULL",[locked.water_transaction_id,receipt]);
     await client.query('COMMIT');
+    await pool.query("UPDATE rent_payment_reports SET status='resolved',staff_note='Automatically matched to verified late STK callback '||$2::text,updated_at=now() WHERE lease_id=$1 AND upper(transaction_code)=upper($2) AND (payment_reference IS NULL OR payment_reference=$3) AND status IN ('open','investigating')",[locked.lease_id,receipt,locked.payment_reference||null]);
     return true;
    }
    if(!locked||(locked.status!=='pending'&&!staleReview)){await client.query('COMMIT');return true;}
