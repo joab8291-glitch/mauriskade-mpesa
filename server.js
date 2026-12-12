@@ -1102,6 +1102,38 @@ app.post('/api/admin/meters/sync', wrap(async (_req, res) => {
   res.json({ ok: true, total: seen.size, newMeters, missing, withoutLogin });
 }));
 
+app.get('/api/admin/tenant-accounts', wrap(async (req, res) => {
+  const q = String(req.query.q || '').trim();
+  const { rows } = await pool.query(
+    `SELECT u.id,u.username,u.meter_code,u.rent_lease_id,u.disabled,u.must_change,u.last_login_at,
+            l.tenant_name AS lease_tenant,l.unit_label,l.rent_account_ref,l.status AS tenancy_status,
+            l.start_date,l.end_date,COALESCE(l.tenant_phone,m.phone) AS phone,
+            m.tenant_name AS meter_tenant,m.flat,m.hydro_label
+       FROM users u
+       LEFT JOIN rent_leases l ON l.id=u.rent_lease_id
+       LEFT JOIN meters m ON m.meter_code=u.meter_code
+      WHERE ($1='' OR u.username ILIKE '%'||$1||'%' OR COALESCE(l.tenant_name,m.tenant_name,'') ILIKE '%'||$1||'%' OR COALESCE(l.unit_label,m.flat,'') ILIKE '%'||$1||'%' OR COALESCE(u.meter_code,'') ILIKE '%'||$1||'%')
+      ORDER BY COALESCE(l.tenant_name,m.tenant_name,u.username),u.username
+      LIMIT 500`, [q]);
+  res.json({ok:true,items:rows});
+}));
+
+app.post('/api/admin/tenant-accounts/:id/reset', wrap(async (req,res) => {
+  const password=genPassword();
+  const r=await pool.query('UPDATE users SET password_hash=$2,must_change=true,disabled=false,failed_attempts=0,locked_until=NULL WHERE id=$1 RETURNING id,username,meter_code',[req.params.id,await hashPassword(password)]);
+  if(!r.rowCount)return res.status(404).json({ok:false,message:'Tenant account not found.'});
+  await pool.query('DELETE FROM sessions WHERE user_id=$1',[r.rows[0].id]);
+  res.json({ok:true,username:r.rows[0].username,meterCode:r.rows[0].meter_code,password});
+}));
+
+app.post('/api/admin/tenant-accounts/:id/disable', wrap(async (req,res) => {
+  const disabled=!!(req.body&&req.body.disabled);
+  const r=await pool.query('UPDATE users SET disabled=$2 WHERE id=$1 RETURNING id',[req.params.id,disabled]);
+  if(!r.rowCount)return res.status(404).json({ok:false,message:'Tenant account not found.'});
+  if(disabled)await pool.query('DELETE FROM sessions WHERE user_id=$1',[r.rows[0].id]);
+  res.json({ok:true});
+}));
+
 app.get('/api/admin/meters', wrap(async (req, res) => {
   const q = String(req.query.q || '').trim();
   const onlyNoLogin = req.query.filter === 'nologin';
