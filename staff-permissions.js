@@ -56,7 +56,7 @@ function staffRouteAllowed(role, method, path) {
 
  if(role!=='finance')return false;
  const getAllowed=[
-  /^\/rent\/(meters|properties|units|occupancy|leases|payments\/(all|unallocated|reports)|receipts|receipts\/[^/]+\/pdf|reports|reports\/export|reports\/ageing(\.csv)?|reports\/extended|deposits\/[^/]+|deposits\/refunds\/pending|approvals|settlements|settlements\/[^/]+\/statement(\.pdf)?|payment-plans|disputes|followups(\/assignees)?|bank-imports|bank-imports\/[^/]+\/lines|credit-refunds|service-ledger\/[^/]+|terms)$/
+  /^\/rent\/(meters|properties|units|occupancy|leases|payments\/(all|unallocated|reports)|combined-payments|water-transactions\/[^/]+\/receipt|receipts|receipts\/[^/]+\/pdf|reports|reports\/export|reports\/ageing(\.csv)?|reports\/extended|deposits\/[^/]+|deposits\/refunds\/pending|approvals|settlements|settlements\/[^/]+\/statement(\.pdf)?|payment-plans|disputes|followups(\/assignees)?|bank-imports|bank-imports\/[^/]+\/lines|credit-refunds|service-ledger\/[^/]+|terms)$/
  ];
  const postAllowed=[
   /^\/rent\/payments\/manual$/,
