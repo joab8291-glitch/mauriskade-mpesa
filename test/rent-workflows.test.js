@@ -969,6 +969,8 @@ test('manager rent UI does not request finance-only queues or show finance actio
   assert.ok(html.includes("manager?Promise.resolve({settings:{allocation_rule:'oldest_due_first'}}):api('/api/admin/rent/settings')"));
   assert.ok(html.includes("const tenancy=a.lease_id?"));
   assert.ok(html.includes("staffRole==='manager'?['create','tenancies','reconcile','agreements','operations','notifications']"));
+  assert.ok(html.includes("restrictedManagerPaths=new Set(['/api/admin/rent/payments/all','/api/admin/rent/reports/extended','/api/admin/rent/credit-refunds','/api/admin/rent/deposits/refunds/pending','/api/admin/rent/bank-imports'])"));
+  assert.ok(html.includes("if(staffRole==='manager'){['opsDepositSave','opsBankImport','opsRefundRefresh']"));
   assert.ok(html.includes("Read only"));
 });
 
