@@ -764,7 +764,7 @@ test('rent waivers require independent approval and post a distinct fully alloca
 test('manager rent permissions use an explicit allowlist and deny sensitive or future routes by default', () => {
  const allowedGet=[
   '/rent/meters','/rent/properties','/rent/units','/rent/occupancy','/rent/leases',
-  '/rent/payments/reports','/rent/reports/ageing','/rent/disputes','/rent/approvals',
+  '/rent/payments/reports','/rent/reports/ageing','/rent/reports/ageing.csv','/rent/disputes','/rent/approvals',
   '/rent/followups','/rent/followups/assignees','/rent/notices','/rent/terms',
   '/rent/notifications/config','/rent/notifications/templates','/rent/service-ledger/lease-1',
   '/rent/leases/lease-1/scheduled-changes','/rent/agreements/lease-1','/rent/agreements/agreement-1/file'
@@ -772,7 +772,7 @@ test('manager rent permissions use an explicit allowlist and deny sensitive or f
  for(const path of allowedGet)assert.equal(staffRouteAllowed('manager','GET',path),true,path);
  const deniedGet=[
   '/rent/payments/all','/rent/payments/unallocated','/rent/receipts','/rent/receipts/receipt-1/pdf',
-  '/rent/reports','/rent/reports/export','/rent/reports/extended','/rent/reports/ageing.csv',
+  '/rent/reports','/rent/reports/export','/rent/reports/extended',
   '/rent/deposits/lease-1','/rent/deposits/refunds/pending','/rent/settlements',
   '/rent/settlements/settlement-1/statement','/rent/settlements/settlement-1/statement.pdf',
   '/rent/payment-plans','/rent/credit-refunds','/rent/new-sensitive-endpoint'
