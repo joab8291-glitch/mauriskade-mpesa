@@ -224,7 +224,7 @@ const requireReady = (req, res, next) => (req.user.must_change
   : next());
 
 const meView = (u) => ({
-  meterCode: u.meter_code || null, rentOnly: !u.meter_code && !!u.rent_lease_id,
+  meterCode: u.meter_code || null, rentOnly: !u.meter_code && !!u.rent_lease_id, hasRent: !!u.rent_lease_id, hasWater: !!u.meter_code,
   flat: u.flat || null, tenantName: u.tenant_name || null, username: u.username || null,
   phone: u.phone || null, rentAccountRef: u.rent_account_ref || null, waterAccountRef: u.water_account_ref || null, mustChange: !!u.must_change,
 });
@@ -766,11 +766,14 @@ app.get('/api/pay/:id', requireUser, requireReady, pollLimit, wrap(async (req, r
 app.get('/api/me/transactions/:id/receipt', requireUser, requireReady, wrap(async (req, res) => {
   if (!UUID.test(req.params.id)) return res.status(400).send('Invalid receipt reference');
   const t = (await pool.query(
-    `SELECT t.*, m.tenant_name, m.flat FROM transactions t
-       JOIN meters m ON m.meter_code=t.meter_number
+    `SELECT t.*, m.tenant_name, m.flat, cp.rent_payment_id, rr.id combined_receipt_id
+       FROM transactions t JOIN meters m ON m.meter_code=t.meter_number
+       LEFT JOIN combined_payments cp ON cp.id=t.combined_payment_id
+       LEFT JOIN rent_receipts rr ON rr.payment_id=cp.rent_payment_id
       WHERE t.id=$1 AND t.meter_number=$2 AND t.status='TOKEN_ISSUED'`,
     [req.params.id, req.user.meter_code])).rows[0];
   if (!t) return res.status(404).send('Verified water receipt not found');
+  if (t.combined_receipt_id) return res.redirect(302, '/api/me/rent/receipt/' + encodeURIComponent(t.combined_receipt_id));
   const pdf = makeReceiptPdf([
     'WATER PAYMENT RECEIPT',
     'Receipt / M-Pesa code: ' + (t.mpesa_receipt || 'Recorded'),
@@ -782,7 +785,7 @@ app.get('/api/me/transactions/:id/receipt', requireUser, requireReady, wrap(asyn
     'Water issued: ' + (t.water_volume == null ? 'Verified in Hydro' : Number(t.water_volume).toFixed(2) + ' m3'),
     'Hydro recharge reference: ' + (t.hydro_recharge_no || '—'),
     'STS token: ' + (t.token || '—'),
-    'Payment date: ' + new Date(t.created_at).toLocaleString('en-KE', { timeZone: 'Africa/Nairobi' }),
+    'Payment date: ' + new Date(t.paid_at||t.created_at).toLocaleString('en-KE', { timeZone: 'Africa/Nairobi' }),
     'Status: M-Pesa confirmed; Hydro recharge verified',
   ]);
   res.setHeader('Content-Type', 'application/pdf');
@@ -792,12 +795,16 @@ app.get('/api/me/transactions/:id/receipt', requireUser, requireReady, wrap(asyn
 
 app.get('/api/me/transactions', requireUser, requireReady, wrap(async (req, res) => {
   const { rows } = await pool.query(
-    `SELECT id, status, amount, token, mpesa_receipt, water_volume, created_at
-       FROM transactions WHERE meter_number=$1 ORDER BY created_at DESC LIMIT 20`, [req.user.meter_code]);
+    `SELECT t.id,t.status,t.amount,t.token,t.mpesa_receipt,t.water_volume,COALESCE(t.paid_at,t.created_at) created_at,t.combined_payment_id,rr.id combined_receipt_id
+       FROM transactions t LEFT JOIN combined_payments cp ON cp.id=t.combined_payment_id
+       LEFT JOIN rent_receipts rr ON rr.payment_id=cp.rent_payment_id
+       WHERE t.meter_number=$1 ORDER BY t.created_at DESC LIMIT 20`, [req.user.meter_code]);
   res.json({
     ok: true,
     items: rows.map((t) => ({
       id: t.id,
+      combined: !!t.combined_payment_id,
+      combinedReceiptId: t.combined_receipt_id || undefined,
       status: viewOf(t.status),
       stage: stageOf(t.status),
       amount: t.amount,
@@ -821,7 +828,7 @@ app.post('/api/mpesa/callback/:secret', async (req, res) => {
     if (!cb || !cb.CheckoutRequestID) return;
     const checkoutId = String(cb.CheckoutRequestID);
     log('MPESA_CALLBACK', { checkoutId, resultCode: cb.ResultCode, resultDesc: cb.ResultDesc });
-    if (await processRentStkCallback(pool, checkoutId, cb)) return; // Rent is a separate ledger: never pass rent into water-token issuance.
+    if (await processRentStkCallback(pool, checkoutId, cb, issueToken)) return; // Rent-only stays isolated; combined rows are split only after total verification.
     const code = Number(cb.ResultCode);
     if (!Number.isFinite(code)) { log('callback without ResultCode', checkoutId); return; }
 
@@ -851,6 +858,7 @@ app.post('/api/mpesa/callback/:secret', async (req, res) => {
     const claim = await pool.query(
       `UPDATE transactions
           SET status = CASE WHEN amount = $3::numeric THEN 'PAID' ELSE 'NEEDS_REVIEW' END,
+              paid_at = CASE WHEN amount = $3::numeric THEN now() ELSE paid_at END,
               last_error = CASE WHEN amount = $3::numeric THEN last_error ELSE 'Amount mismatch, M-Pesa paid ' || $4::text END,
               mpesa_receipt = $2, updated_at = now()
         WHERE checkout_request_id = $1 AND status = 'PENDING_PAYMENT'
@@ -1035,7 +1043,7 @@ app.use('/api/admin', (req, res, next) => {
 });
 
 registerRentRoutes({ app, pool, requireUser, requireReady, normPhone, darajaPost, payLimit,
-  mpesaShortcode: MPESA_SHORTCODE, callbackBaseUrl: CALLBACK_BASE_URL, callbackSecret: CALLBACK_SECRET });
+  mpesaShortcode: MPESA_SHORTCODE, callbackBaseUrl: CALLBACK_BASE_URL, callbackSecret: CALLBACK_SECRET, lookupOwnedMeter, validWaterAmount: validAmount });
 registerRentWorkflowRoutes({ app, pool, env: process.env });
 
 app.get('/api/admin/summary', wrap(async (_req, res) => {
@@ -1559,6 +1567,13 @@ async function worker() {
   if (working) return;
   working = true;
   try {
+    // 0. Recover the rent half of a confirmed combined payment after a process restart.
+    const combinedToFinalize = await pool.query(`SELECT cp.rent_payment_id,cp.lease_id FROM combined_payments cp JOIN rent_payments rp ON rp.id=cp.rent_payment_id WHERE cp.status='confirmed' AND rp.status IN ('confirmed','unallocated') ORDER BY cp.created_at LIMIT 20`);
+    for (const c of combinedToFinalize.rows) {
+      try { const rent = require('./rent'); await rent.generateCharges(pool,c.lease_id); await rent.allocateRentPayment(pool,c.rent_payment_id); await rent.createReceipt(pool,c.rent_payment_id); }
+      catch (e) { log('combined rent allocation recovery deferred',c.rent_payment_id,e.message); }
+    }
+
     // 0a. Paid but the process stopped before asking Hydro (restart or deploy between the two steps).
     //     Nothing was sent to Hydro yet, so issuing now is safe.
     const stuckPaid = await pool.query(
@@ -1579,7 +1594,7 @@ async function worker() {
     // 2. callback never arrived? ask Daraja directly
     const stale = await pool.query(
       `SELECT id, checkout_request_id FROM transactions
-        WHERE status='PENDING_PAYMENT' AND checkout_request_id IS NOT NULL
+        WHERE status='PENDING_PAYMENT' AND checkout_request_id IS NOT NULL AND combined_payment_id IS NULL
           AND created_at < now() - interval '90 seconds' AND created_at > now() - interval '30 minutes'
         ORDER BY created_at LIMIT 20`);
     for (const r of stale.rows) {
@@ -1589,7 +1604,7 @@ async function worker() {
         log('STK_QUERY_RESULT', { transactionId: r.id, checkoutId: r.checkout_request_id, resultCode: q.ResultCode, resultDesc: q.ResultDesc });
         if (String(q.ResultCode) === '0') {
           const c = await pool.query(
-            `UPDATE transactions SET status='PAID', updated_at=now()
+            `UPDATE transactions SET status='PAID', paid_at=now(), updated_at=now()
               WHERE id=$1 AND status='PENDING_PAYMENT' RETURNING id`, [r.id]);
           if (c.rows[0]) await issueToken(r.id);
         } else {
@@ -1606,7 +1621,15 @@ async function worker() {
     // 3. anything unresolved after 30 minutes goes to a person
     await pool.query(
       `UPDATE transactions SET status='NEEDS_REVIEW', last_error='No callback or query result after 30 min', updated_at=now()
-        WHERE status='PENDING_PAYMENT' AND created_at < now() - interval '30 minutes'`);
+        WHERE status='PENDING_PAYMENT' AND combined_payment_id IS NULL AND created_at < now() - interval '30 minutes'`);
+
+    // 3b. Combined STK rows cannot be reconciled from a query-only response because Daraja's
+    // STK query does not expose the paid amount. Hold stale combined payments for human review.
+    const staleCombined = await pool.query(`UPDATE combined_payments SET status='review',failure_reason='No amount-bearing M-Pesa callback after 30 minutes. Verify the M-Pesa receipt before allocating either service.',updated_at=now() WHERE status='pending' AND created_at < now()-interval '30 minutes' RETURNING id,rent_payment_id,water_transaction_id`);
+    for (const c of staleCombined.rows) {
+      await pool.query("UPDATE rent_payments SET status='review',notes='Combined payment callback missing; verify M-Pesa receipt before allocating rent.' WHERE id=$1 AND status='pending'",[c.rent_payment_id]);
+      await pool.query("UPDATE transactions SET status='NEEDS_REVIEW',last_error='Combined payment callback missing; verify M-Pesa receipt before issuing water.' WHERE id=$1 AND status='PENDING_PAYMENT'",[c.water_transaction_id]);
+    }
 
     // 4. housekeeping
     await pool.query(`DELETE FROM sessions WHERE expires_at < now()`);

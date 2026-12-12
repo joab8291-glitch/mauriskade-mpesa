@@ -77,24 +77,136 @@ test('a Paybill transaction code already used as a manual reference is held for 
 });
 
 
-test('official Mauriskade receipt matches the uploaded receipt fields and spells the amount', () => {
- const {makeOfficialRentReceiptPdf,amountInWords}=require('../rent');
- assert.equal(amountInWords(1500),'One Thousand Five Hundred Kenya Shillings Only');
- const pdf=makeOfficialRentReceiptPdf({receiptNumber:'MKA-2026-000001',tenantName:'Jane Tenant',unitLabel:'A-01',amount:1500,monthlyRent:1500,paymentMethod:'mpesa_stk',paymentCode:'QWERTY123',paymentReference:'RENT-A01',rentalPeriod:'2026-11-01 to 2026-11-30',paidAt:'2026-11-28T10:00:00Z',balanceDue:0});
- assert.ok(Buffer.isBuffer(pdf));
- assert.equal(pdf.subarray(0,8).toString(),'%PDF-1.4');
- const body=pdf.toString('latin1');
- assert.ok(body.includes('/MediaBox [0 0 432 288]'),'receipt should use the uploaded landscape template dimensions');
- const hasTemplate=require('fs').existsSync(require('path').join(__dirname,'../assets/receipt-template.png'));
- if(hasTemplate){
-  assert.ok(body.includes('/XObject << /Template 7 0 R >>'),'receipt should embed the uploaded form artwork');
-  assert.ok(body.includes('/Subtype /Image'),'receipt background should be an image XObject');
-  for(const field of ['MKA-2026-000001','Jane Tenant','A-01','QWERTY123','RENT-A01','One Thousand Five Hundred Kenya Shillings Only'])assert.ok(body.includes(field),'missing stamped receipt value '+field);
- }else{
-  for(const field of ['MAURISKADE APARTMENTS','PAYMENT RECEIPT','Received from:','House No.','Monthly Rent','Water bill/deposit','Rent deposit','Garbage fees','Security fees','Others','Total amount received in words:','One Thousand Five Hundred Kenya Shillings Only','Payment method:','Rental period:','Balance due','Landlord/Agent signature:','cash payments not accepted'])assert.ok(body.includes(field),'missing receipt field '+field);
- }
+test('generic Mauriskade rent and combined receipts do not depend on revoked artwork', () => {
+  const { makeReceiptPdf } = require('../rent');
+  const rent = makeReceiptPdf([
+    'RENT PAYMENT RECEIPT','Receipt: MKA-2026-000001','Tenant: Jane Tenant','Unit: A-01',
+    'Rent amount received: KSh 1,500','Amount received: KSh 1,500','M-Pesa receipt: QWERTY123',
+    'Payment date: 12/12/2026','Status: M-Pesa payment confirmed'
+  ]);
+  const combined = makeReceiptPdf([
+    'COMBINED RENT & WATER PAYMENT RECEIPT','Receipt: MKA-2026-000002','Tenant: Jane Tenant','Unit: A-01',
+    'Rent amount received: KSh 1,500','Water amount received: KSh 600','Amount received: KSh 2,100',
+    'M-Pesa receipt: QWERTY456','Water token status: TOKEN_ISSUED','STS token: 12345678901234567890'
+  ]);
+  for (const pdf of [rent, combined]) {
+    assert.ok(Buffer.isBuffer(pdf));
+    assert.equal(pdf.subarray(0, 8).toString(), '%PDF-1.4');
+    assert.match(pdf.toString('latin1'), /xref/);
+  }
+  const body = combined.toString('latin1');
+  for (const field of ['COMBINED RENT & WATER RECEIPT','RENT AMOUNT RECEIVED','WATER AMOUNT RECEIVED','2,100','QWERTY456','12345678901234567890']) {
+    assert.ok(body.includes(field), 'combined receipt should contain ' + field);
+  }
+  assert.equal(require('fs').existsSync(require('path').join(__dirname,'../assets/receipt-template.png')), false,
+    'the revoked client receipt artwork must no longer be shipped');
 });
 
+test('combined M-Pesa callback amount mismatch holds both service ledgers for review and never issues water', async () => {
+  const combined = { id:'combined-1',status:'pending',lease_id:'lease-1',rent_payment_id:'rent-1',water_transaction_id:'water-1',total_amount:2100 };
+  const statements=[];let issueCalls=0;
+  const client={query:async(sql,args)=>{statements.push(sql);if(sql.includes('SELECT * FROM combined_payments WHERE id=$1 FOR UPDATE'))return {rows:[combined]};return {rows:[],rowCount:1};},release(){}};
+  const pool={query:async(sql)=>{if(sql.includes('SELECT * FROM combined_payments WHERE checkout_request_id=$1'))return {rows:[combined]};throw new Error('Unexpected pool query: '+sql);},connect:async()=>client};
+  const {processRentStkCallback}=require('../rent');
+  await processRentStkCallback(pool,'ws_CO_1',{ResultCode:0,CallbackMetadata:{Item:[{Name:'Amount',Value:2000},{Name:'MpesaReceiptNumber',Value:'QWERTY456'}]}},async()=>{issueCalls++;});
+  assert.equal(issueCalls,0);
+  assert.ok(statements.some(sql=>sql.includes("combined_payments SET status='review'")));
+  assert.ok(statements.some(sql=>sql.includes("rent_payments SET status='review'")));
+  assert.ok(statements.some(sql=>sql.includes("transactions SET status='NEEDS_REVIEW'")));
+  assert.ok(statements.includes('COMMIT'));
+});
+
+test('duplicate combined M-Pesa callback is idempotent and does not issue a second water recharge', async () => {
+  const combined = { id:'combined-2',status:'confirmed',lease_id:'lease-1',rent_payment_id:'rent-2',water_transaction_id:'water-2',total_amount:2100 };
+  const statements=[];let issueCalls=0;
+  const client={query:async(sql)=>{statements.push(sql);if(sql.includes('SELECT * FROM combined_payments WHERE id=$1 FOR UPDATE'))return {rows:[combined]};return {rows:[],rowCount:1};},release(){}};
+  const pool={query:async(sql)=>sql.includes('SELECT * FROM combined_payments WHERE checkout_request_id=$1')?{rows:[combined]}:{rows:[],rowCount:0},connect:async()=>client};
+  const {processRentStkCallback}=require('../rent');
+  await processRentStkCallback(pool,'ws_CO_2',{ResultCode:0,CallbackMetadata:{Item:[{Name:'Amount',Value:2100},{Name:'MpesaReceiptNumber',Value:'QWERTY789'}]}},async()=>{issueCalls++;});
+  assert.equal(issueCalls,0);
+  assert.deepEqual(statements,['BEGIN','SELECT * FROM combined_payments WHERE id=$1 FOR UPDATE','COMMIT']);
+});
+
+test('finance staff can view combined rent-water reconciliation while managers cannot', () => {
+  const {staffRouteAllowed}=require('../staff-permissions');
+  assert.equal(staffRouteAllowed('finance','GET','/rent/combined-payments'),true);
+  assert.equal(staffRouteAllowed('finance','GET','/rent/water-transactions/123e4567-e89b-12d3-a456-426614174000/receipt'),true);
+  assert.equal(staffRouteAllowed('manager','GET','/rent/combined-payments'),false);
+  assert.equal(staffRouteAllowed('manager','GET','/rent/water-transactions/123e4567-e89b-12d3-a456-426614174000/receipt'),false);
+  assert.equal(staffRouteAllowed('caretaker','GET','/rent/combined-payments'),false);
+});
+
+test('tenant rent API does not infer rent access from a water meter alone', async () => {
+  const routes={};const calls=[];
+  const pool={query:async(sql)=>{calls.push(sql);return {rows:[]};}};
+  const app={get:(path,...handlers)=>{routes['GET '+path]=handlers;},post:(path,...handlers)=>{routes['POST '+path]=handlers;},patch:(path,...handlers)=>{routes['PATCH '+path]=handlers;}};
+  const {registerRentRoutes}=require('../rent');
+  registerRentRoutes({app,pool,requireUser:(req,res,next)=>next(),requireReady:(req,res,next)=>next(),normPhone:()=>null,darajaPost:async()=>({}),payLimit:null,mpesaShortcode:'000000',callbackBaseUrl:'https://example.invalid',callbackSecret:'test'});
+  const handlers=routes['GET /api/me/rent'];
+  const req={user:{id:'water-user',meter_code:'MTR-1',rent_lease_id:null}};
+  const res={body:null,statusCode:200,json(body){this.body=body;return this;},status(code){this.statusCode=code;return this;}};
+  await handlers[2](req,res,()=>{});
+  assert.equal(res.body.lease,null);
+  assert.deepEqual(calls,[],'a water-only login must not query rent leases by meter');
+});
+
+
+
+test('combined rent-water checkout creates one STK request and two correctly split service ledger entries', async () => {
+  const fs=require('node:fs'),path=require('node:path');const {PGlite}=require('@electric-sql/pglite');const db=new PGlite();
+  try{
+    await db.exec('CREATE ROLE anon; CREATE ROLE authenticated;');await db.exec(fs.readFileSync(path.join(__dirname,'../schema.sql'),'utf8'));
+    const query=async(sql,args=[])=>{const r=await db.query(sql,args);return {...r,rowCount:r.rows.length||(r.affectedRows||0)};};const pool={query,connect:async()=>({query,release(){}})};
+    await query("INSERT INTO meters(meter_code,tenant_name,flat,water_account_ref) VALUES('MTR-STK-1','Jane Tenant','A-01','WATER-A01')");
+    const lease=(await query("INSERT INTO rent_leases(meter_code,tenant_name,unit_label,rent_account_ref,rent_amount,billing_frequency,start_date,due_day,status) VALUES('MTR-STK-1','Jane Tenant','A-01','RENT-A01',1500,'monthly','2026-12-01',1,'active') RETURNING id")).rows[0];
+    const routes={};const app={get:(p,...h)=>routes['GET '+p]=h,post:(p,...h)=>routes['POST '+p]=h,patch:(p,...h)=>routes['PATCH '+p]=h};let stkCalls=[];
+    const {registerRentRoutes}=require('../rent');
+    registerRentRoutes({app,pool,requireUser:(req,res,next)=>next(),requireReady:(req,res,next)=>next(),normPhone:()=> '254712345678',darajaPost:async(path,body)=>{stkCalls.push({path,body});return {ResponseCode:'0',CheckoutRequestID:'ws_CO_SPLIT_1',MerchantRequestID:'merchant-1'};},payLimit:null,mpesaShortcode:'4328771',callbackBaseUrl:'https://api.mauriskade.co.ke',callbackSecret:'secret',lookupOwnedMeter:async()=>({meter_code:'MTR-STK-1'}),validWaterAmount:n=>Number.isInteger(n)&&n>=60&&n<=20000});
+    const handlers=routes['POST /api/me/rent/pay-combined'];const req={body:{rentAmount:1500,waterAmount:600,phone:'0712345678'},user:{id:'tenant-1',rent_lease_id:lease.id,meter_code:'MTR-STK-1'}};const res={statusCode:200,body:null,status(n){this.statusCode=n;return this;},json(v){this.body=v;return this;}};
+    await handlers[2](req,res,()=>{});
+    assert.equal(res.statusCode,200);assert.equal(res.body.ok,true);assert.equal(stkCalls.length,1);assert.equal(stkCalls[0].body.Amount,2100);assert.equal(stkCalls[0].body.TransactionDesc,'Rent and water');
+    const cp=(await query('SELECT * FROM combined_payments WHERE id=$1',[res.body.combinedPaymentId])).rows[0];
+    const rp=(await query('SELECT * FROM rent_payments WHERE id=$1',[cp.rent_payment_id])).rows[0];
+    const wt=(await query('SELECT * FROM transactions WHERE id=$1',[cp.water_transaction_id])).rows[0];
+    assert.equal(cp.rent_amount,1500);assert.equal(cp.water_amount,600);assert.equal(cp.total_amount,2100);
+    assert.equal(rp.amount,1500);assert.equal(wt.amount,600);assert.equal(rp.checkout_request_id,'ws_CO_SPLIT_1');assert.equal(wt.checkout_request_id,'ws_CO_SPLIT_1');
+    assert.equal(rp.combined_payment_id,cp.id);assert.equal(wt.combined_payment_id,cp.id);
+  }finally{await db.close();}
+});
+
+test('successful combined callback posts rent once, records one shared receipt and starts one Hydro issuance', async () => {
+  const fs=require('node:fs'),path=require('node:path');
+  const {PGlite}=require('@electric-sql/pglite');
+  const db=new PGlite();
+  try{
+    await db.exec('CREATE ROLE anon; CREATE ROLE authenticated;');
+    await db.exec(fs.readFileSync(path.join(__dirname,'../schema.sql'),'utf8'));
+    const query=async(sql,args=[])=>{const r=await db.query(sql,args);return {...r,rowCount:r.rows.length||(r.affectedRows||0)};};
+    const pool={query,connect:async()=>({query,release(){}})};
+    await query("INSERT INTO meters(meter_code,tenant_name,flat,water_account_ref) VALUES('MTR-COMBO-1','Jane Tenant','A-01','WATER-A01')");
+    const lease=(await query("INSERT INTO rent_leases(meter_code,tenant_name,unit_label,rent_account_ref,rent_amount,billing_frequency,start_date,due_day,status) VALUES('MTR-COMBO-1','Jane Tenant','A-01','RENT-A01',1500,'monthly','2026-12-01',1,'active') RETURNING id")).rows[0];
+    const combined=(await query("INSERT INTO combined_payments(lease_id,meter_code,phone,rent_amount,water_amount,total_amount) VALUES($1,'MTR-COMBO-1','254712345678',1500,600,2100) RETURNING id",[lease.id])).rows[0];
+    const rent=(await query("INSERT INTO rent_payments(lease_id,rent_account_ref,payer_phone,amount,requested_amount,method,status,checkout_request_id,combined_payment_id) VALUES($1,'RENT-A01','254712345678',1500,1500,'mpesa_stk','pending',NULL,$2) RETURNING id",[lease.id,combined.id])).rows[0];
+    const water=(await query("INSERT INTO transactions(meter_number,phone,amount,status,checkout_request_id,combined_payment_id) VALUES('MTR-COMBO-1','254712345678',600,'PENDING_PAYMENT',NULL,$1) RETURNING id",[combined.id])).rows[0];
+    await query('UPDATE combined_payments SET rent_payment_id=$2,water_transaction_id=$3 WHERE id=$1',[combined.id,rent.id,water.id]);
+    const issued=[];const {processRentStkCallback}=require('../rent');
+    const callback={ResultCode:0,CallbackMetadata:{Item:[{Name:'Amount',Value:2100},{Name:'MpesaReceiptNumber',Value:'QCOMBO12345'},{Name:'PhoneNumber',Value:254712345678}]}};
+    await processRentStkCallback(pool,'ws_CO_COMBO_1',callback,async id=>issued.push(id));
+    const state=(await query(`SELECT cp.status,cp.paid_at,rp.status rent_status,rp.mpesa_receipt rent_mpesa_receipt,t.status water_status,t.mpesa_receipt water_mpesa_receipt,
+      (SELECT count(*)::int FROM rent_receipts WHERE payment_id=rp.id) receipt_count,
+      (SELECT COALESCE(sum(amount),0)::int FROM rent_allocations WHERE payment_id=rp.id AND reversed_at IS NULL) allocated
+      FROM combined_payments cp JOIN rent_payments rp ON rp.id=cp.rent_payment_id JOIN transactions t ON t.id=cp.water_transaction_id WHERE cp.id=$1`,[combined.id])).rows[0];
+    assert.equal(state.status,'confirmed');assert.ok(state.paid_at);assert.equal(state.rent_status,'allocated');
+    assert.equal(state.water_status,'PAID');assert.equal(state.rent_mpesa_receipt,'QCOMBO12345');assert.equal(state.water_mpesa_receipt,'QCOMBO12345');
+    assert.equal(state.receipt_count,1);assert.equal(state.allocated,1500);assert.deepEqual(issued,[water.id]);
+    await processRentStkCallback(pool,'ws_CO_COMBO_1',callback,async id=>issued.push(id));
+    assert.deepEqual(issued,[water.id],'a duplicate callback must not issue a second Hydro recharge');
+    const count=(await query('SELECT count(*)::int n FROM rent_receipts WHERE payment_id=$1',[rent.id])).rows[0].n;
+    assert.equal(count,1);
+    const links=(await query('SELECT cp.checkout_request_id,rp.checkout_request_id rent_checkout,t.checkout_request_id water_checkout FROM combined_payments cp JOIN rent_payments rp ON rp.id=cp.rent_payment_id JOIN transactions t ON t.id=cp.water_transaction_id WHERE cp.id=$1',[combined.id])).rows[0];
+    assert.deepEqual(links,{checkout_request_id:'ws_CO_COMBO_1',rent_checkout:'ws_CO_COMBO_1',water_checkout:'ws_CO_COMBO_1'});
+  }finally{await db.close();}
+});
 
 test('rent-only tenant identity and account reference cannot be edited without credential rotation', async () => {
   for (const change of [{ tenantName: 'Incoming Tenant' }, { rentAccountRef: 'RENT-NEW1' }]) {
