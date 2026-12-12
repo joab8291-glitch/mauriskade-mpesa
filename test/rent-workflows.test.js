@@ -146,7 +146,7 @@ test('final move-out proration releases over-allocation and approved rent credit
     const futureCharge=(await f.query("INSERT INTO rent_charges(lease_id,period_start,period_end,due_date,amount,charge_type) VALUES($1,$2::date,$3::date,$2::date,1500,'rent') RETURNING id",[l.id,futureStart,futureEnd])).rows[0];
     const advance=(await f.query("INSERT INTO rent_payments(lease_id,rent_account_ref,amount,method,status,transaction_time,external_reference,verified_by,verification_note) VALUES($1,$2,1500,'manual','confirmed',current_date,'ADVANCE-PRORATE-1','finance','Verified advance rent') RETURNING id",[l.id,l.rent_account_ref])).rows[0];
     await f.query('INSERT INTO rent_allocations(payment_id,charge_id,amount) VALUES($1,$2,1500)',[advance.id,futureCharge.id]);
-    const end = new Date(new Date(start instanceof Date ? start : start + 'T00:00:00Z').getTime() + 14 * 86400000).toISOString().slice(0, 10);
+    const end = (await f.query("SELECT LEAST((date_trunc('month',current_date)+interval '14 days')::date,current_date)::text d", [])).rows[0].d;
     let r = await f.call('POST', `/api/admin/rent/settlements/${l.id}`, { endDate: end }, 'manager', 'settlement-maker');
     assert.equal(r.statusCode, 201);
     assert.equal((await f.query('SELECT disabled FROM users WHERE id=$1',[tenantUser.id])).rows[0].disabled,true,'tenant portal is disabled as soon as move-out settlement is prepared');
