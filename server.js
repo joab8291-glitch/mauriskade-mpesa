@@ -361,10 +361,11 @@ async function darajaPost(apiPath, body, retriedAuth = false) {
 const stkPassword = (t) => Buffer.from(`${MPESA_SHORTCODE}${MPESA_PASSKEY}${t}`).toString('base64');
 
 // One validated entry point for every M-Pesa STK request.
-async function stkPush({ amount, phone, meter }) {
+async function stkPush({ amount, phone, meter, paymentReference }) {
   if (!Number.isInteger(amount) || amount < 1) throw darajaError('Invalid STK amount.', true);
   if (!/^254[17]\d{8}$/.test(String(phone))) throw darajaError('Invalid Safaricom phone number.', true);
   if (!CODE.test(String(meter))) throw darajaError('Invalid meter reference.', true);
+  if (!/^[A-Z0-9]{8,12}$/.test(String(paymentReference || ''))) throw darajaError('Invalid payment reference.', true);
 
   const t = timestamp();
   const response = await darajaPost('/mpesa/stkpush/v1/processrequest', {
@@ -377,8 +378,8 @@ async function stkPush({ amount, phone, meter }) {
     PartyB: MPESA_PARTYB || MPESA_SHORTCODE,
     PhoneNumber: phone,
     CallBackURL: `${CALLBACK_BASE_URL}/api/mpesa/callback/${CALLBACK_SECRET}`,
-    // Daraja allows 12 AccountReference characters; the meter suffix is unique.
-    AccountReference: meter.slice(-12),
+    // Persisted per-payment reference makes a later Safaricom transaction-status lookup matchable.
+    AccountReference: String(paymentReference).slice(0, 12),
     TransactionDesc: 'Water token',
   });
 
@@ -401,6 +402,7 @@ function stkQuery(checkoutRequestId) {
 // Shared by the customer pay route and the admin panel: checks the meter, opens an STK prompt
 // and records the transaction. Returns { status, body } for the route to send.
 async function startPayment({ meter, phone, amount }) {
+  const paymentReference = `W${crypto.randomBytes(5).toString('hex').toUpperCase()}`;
   let owned;
   try {
     owned = await lookupOwnedMeter(meter);
@@ -428,8 +430,8 @@ async function startPayment({ meter, phone, amount }) {
       return { status: 429, body: { ok: false, message: 'A previous water payment is still awaiting confirmation or review. Do not pay again until it is reconciled by the property office.' } };
     }
     const ins = await client.query(
-      `INSERT INTO transactions (meter_number, phone, amount) VALUES ($1,$2,$3) RETURNING id`,
-      [meter, phone, amount]);
+      `INSERT INTO transactions (meter_number, phone, amount, payment_reference) VALUES ($1,$2,$3,$4) RETURNING id`,
+      [meter, phone, amount, paymentReference]);
     id = ins.rows[0].id;
     await client.query('COMMIT');
   } catch (e) {
@@ -441,7 +443,7 @@ async function startPayment({ meter, phone, amount }) {
 
   let stk;
   try {
-    stk = await stkPush({ amount, phone, meter });
+    stk = await stkPush({ amount, phone, meter, paymentReference });
   } catch (e) {
     const unconfirmed = e.definite !== true;
     log('STK_PUSH_FAILED', { transactionId: id, unconfirmed, meter: String(meter).slice(-4), phone: String(phone).slice(0, 5) + '****' + String(phone).slice(-3), error: e.message });
@@ -449,7 +451,7 @@ async function startPayment({ meter, phone, amount }) {
       [id, `${unconfirmed ? UNCONFIRMED_STK : 'stk push error'}: ${e.message}`]);
     const latest = (await pool.query('SELECT status FROM transactions WHERE id=$1', [id])).rows[0];
     if (latest && ['PAID','ISSUING','RETRY','TOKEN_ISSUED'].includes(latest.status)) return { status: 200, body: { ok: true, transactionId: id, recovered: true } };
-    return { status: unconfirmed ? 202 : 502, body: { ok: unconfirmed, transactionId: id, status: unconfirmed ? 'review' : 'failed', message: unconfirmed
+    return { status: unconfirmed ? 202 : 502, body: { ok: unconfirmed, transactionId: id, status: unconfirmed ? 'review' : 'failed', paymentReference: unconfirmed ? paymentReference : undefined, message: unconfirmed
       ? 'We could not confirm whether Safaricom sent the prompt. Check your phone and do not start another payment. The request is held for callback or staff reconciliation.'
       : 'Safaricom rejected the water payment request. No payment was started. You may try again.' } };
   }
@@ -462,7 +464,7 @@ async function startPayment({ meter, phone, amount }) {
   log('STK_ACCEPTED', { transactionId: id, checkoutId: stk.CheckoutRequestID, customerMessage: stk.CustomerMessage });
   await pool.query(`UPDATE meters SET phone=$2 WHERE meter_code=$1 AND phone IS NULL`, [meter, phone]);
 
-  return { status: 200, body: { ok: true, transactionId: id } };
+  return { status: 200, body: { ok: true, transactionId: id, paymentReference } };
 }
 
 // A callback whose CheckoutRequestID matches no row. This happens when the prompt reached the phone
@@ -808,7 +810,7 @@ app.get('/api/me/transactions/:id/receipt', requireUser, requireReady, wrap(asyn
 
 app.get('/api/me/transactions', requireUser, requireReady, wrap(async (req, res) => {
   const { rows } = await pool.query(
-    `SELECT t.id,t.status,t.amount,t.token,t.mpesa_receipt,t.water_volume,t.result_desc,COALESCE(t.paid_at,t.created_at) created_at,t.combined_payment_id,rr.id combined_receipt_id
+    `SELECT t.id,t.status,t.amount,t.token,t.mpesa_receipt,t.payment_reference,t.water_volume,t.result_desc,COALESCE(t.paid_at,t.created_at) created_at,t.combined_payment_id,rr.id combined_receipt_id
        FROM transactions t LEFT JOIN combined_payments cp ON cp.id=t.combined_payment_id
        LEFT JOIN rent_receipts rr ON rr.payment_id=cp.rent_payment_id
        WHERE t.meter_number=$1 ORDER BY t.created_at DESC LIMIT 20`, [req.user.meter_code]);
@@ -822,6 +824,7 @@ app.get('/api/me/transactions', requireUser, requireReady, wrap(async (req, res)
       stage: t.status === 'FAILED' && String(t.result_desc || '').startsWith(UNCONFIRMED_STK) ? 'review' : stageOf(t.status),
       amount: t.amount,
       receipt: t.mpesa_receipt || undefined,
+      paymentReference: t.payment_reference || undefined,
       token: t.status === 'TOKEN_ISSUED' ? t.token : undefined,
       volume: t.water_volume === null ? undefined : Number(t.water_volume),
       createdAt: t.created_at,

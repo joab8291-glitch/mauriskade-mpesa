@@ -55,6 +55,7 @@ CREATE TABLE IF NOT EXISTS transactions (
   -- NEEDS_REVIEW    : a person must check (ambiguous failure, amount mismatch, no callback)
   -- FAILED          : customer cancelled or payment failed, no money taken
   checkout_request_id text UNIQUE,
+  payment_reference text,
   merchant_request_id text,
   mpesa_receipt       text UNIQUE,
   result_desc         text,
@@ -169,7 +170,7 @@ CREATE TABLE IF NOT EXISTS public.rent_payments (
  amount integer NOT NULL CHECK(amount > 0),
  method text NOT NULL CHECK(method IN ('mpesa_stk','mpesa_paybill','manual')),
  status text NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','confirmed','failed','unallocated','allocated','review')),
- checkout_request_id text UNIQUE, merchant_request_id text, mpesa_receipt text UNIQUE,
+ checkout_request_id text UNIQUE, payment_reference text, merchant_request_id text, mpesa_receipt text UNIQUE,
  transaction_time timestamptz, raw_payload jsonb NOT NULL DEFAULT '{}'::jsonb, notes text,
  created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now()
 );
@@ -214,6 +215,7 @@ CREATE TABLE IF NOT EXISTS public.combined_payments (
  water_amount integer NOT NULL CHECK(water_amount>0),
  total_amount integer NOT NULL CHECK(total_amount=rent_amount+water_amount),
  checkout_request_id text UNIQUE,
+ payment_reference text,
  merchant_request_id text,
  mpesa_receipt text UNIQUE,
  status text NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','confirmed','failed','review')),
@@ -226,6 +228,12 @@ CREATE TABLE IF NOT EXISTS public.combined_payments (
 ALTER TABLE public.rent_payments ADD COLUMN IF NOT EXISTS combined_payment_id uuid REFERENCES public.combined_payments(id);
 ALTER TABLE public.transactions ADD COLUMN IF NOT EXISTS combined_payment_id uuid REFERENCES public.combined_payments(id);
 ALTER TABLE public.combined_payments ADD COLUMN IF NOT EXISTS paid_at timestamptz;
+ALTER TABLE public.transactions ADD COLUMN IF NOT EXISTS payment_reference text;
+ALTER TABLE public.rent_payments ADD COLUMN IF NOT EXISTS payment_reference text;
+ALTER TABLE public.combined_payments ADD COLUMN IF NOT EXISTS payment_reference text;
+CREATE UNIQUE INDEX IF NOT EXISTS transactions_payment_reference_uidx ON public.transactions(payment_reference) WHERE payment_reference IS NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS rent_payments_payment_reference_uidx ON public.rent_payments(payment_reference) WHERE payment_reference IS NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS combined_payments_payment_reference_uidx ON public.combined_payments(payment_reference) WHERE payment_reference IS NOT NULL;
 CREATE UNIQUE INDEX IF NOT EXISTS rent_payments_combined_uidx ON public.rent_payments(combined_payment_id) WHERE combined_payment_id IS NOT NULL;
 CREATE UNIQUE INDEX IF NOT EXISTS transactions_combined_uidx ON public.transactions(combined_payment_id) WHERE combined_payment_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS combined_payments_lease_idx ON public.combined_payments(lease_id,created_at DESC);
@@ -273,6 +281,7 @@ CREATE TABLE IF NOT EXISTS public.rent_payment_reports (
  transaction_code text NOT NULL,
  amount integer CHECK (amount IS NULL OR amount > 0),
  description text,
+ payment_reference text,
  status text NOT NULL DEFAULT 'open' CHECK (status IN ('open','investigating','resolved','rejected')),
  staff_note text,
  created_at timestamptz NOT NULL DEFAULT now(),
@@ -280,6 +289,8 @@ CREATE TABLE IF NOT EXISTS public.rent_payment_reports (
  UNIQUE(lease_id,transaction_code)
 );
 CREATE INDEX IF NOT EXISTS rent_payment_reports_status_created_idx ON public.rent_payment_reports(status,created_at DESC);
+ALTER TABLE public.rent_payment_reports ADD COLUMN IF NOT EXISTS payment_reference text;
+CREATE UNIQUE INDEX IF NOT EXISTS rent_payment_reports_lease_reference_uidx ON public.rent_payment_reports(lease_id,payment_reference) WHERE payment_reference IS NOT NULL;
 
 ALTER TABLE public.rent_payments ADD COLUMN IF NOT EXISTS requested_amount integer;
 ALTER TABLE public.rent_payments ADD COLUMN IF NOT EXISTS external_reference text;
