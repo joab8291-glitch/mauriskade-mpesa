@@ -185,9 +185,9 @@ test('successful combined callback posts rent once, records one shared receipt a
     const pool={query,connect:async()=>({query,release(){}})};
     await query("INSERT INTO meters(meter_code,tenant_name,flat,water_account_ref) VALUES('MTR-COMBO-1','Jane Tenant','A-01','WATER-A01')");
     const lease=(await query("INSERT INTO rent_leases(meter_code,tenant_name,unit_label,rent_account_ref,rent_amount,billing_frequency,start_date,due_day,status) VALUES('MTR-COMBO-1','Jane Tenant','A-01','RENT-A01',1500,'monthly','2026-12-01',1,'active') RETURNING id")).rows[0];
-    const combined=(await query("INSERT INTO combined_payments(lease_id,meter_code,phone,rent_amount,water_amount,total_amount,checkout_request_id) VALUES($1,'MTR-COMBO-1','254712345678',1500,600,2100,'ws_CO_COMBO_1') RETURNING id",[lease.id])).rows[0];
-    const rent=(await query("INSERT INTO rent_payments(lease_id,rent_account_ref,payer_phone,amount,requested_amount,method,status,checkout_request_id,combined_payment_id) VALUES($1,'RENT-A01','254712345678',1500,1500,'mpesa_stk','pending','ws_CO_COMBO_1',$2) RETURNING id",[lease.id,combined.id])).rows[0];
-    const water=(await query("INSERT INTO transactions(meter_number,phone,amount,status,checkout_request_id,combined_payment_id) VALUES('MTR-COMBO-1','254712345678',600,'PENDING_PAYMENT','ws_CO_COMBO_1',$1) RETURNING id",[combined.id])).rows[0];
+    const combined=(await query("INSERT INTO combined_payments(lease_id,meter_code,phone,rent_amount,water_amount,total_amount) VALUES($1,'MTR-COMBO-1','254712345678',1500,600,2100) RETURNING id",[lease.id])).rows[0];
+    const rent=(await query("INSERT INTO rent_payments(lease_id,rent_account_ref,payer_phone,amount,requested_amount,method,status,checkout_request_id,combined_payment_id) VALUES($1,'RENT-A01','254712345678',1500,1500,'mpesa_stk','pending',NULL,$2) RETURNING id",[lease.id,combined.id])).rows[0];
+    const water=(await query("INSERT INTO transactions(meter_number,phone,amount,status,checkout_request_id,combined_payment_id) VALUES('MTR-COMBO-1','254712345678',600,'PENDING_PAYMENT',NULL,$1) RETURNING id",[combined.id])).rows[0];
     await query('UPDATE combined_payments SET rent_payment_id=$2,water_transaction_id=$3 WHERE id=$1',[combined.id,rent.id,water.id]);
     const issued=[];const {processRentStkCallback}=require('../rent');
     const callback={ResultCode:0,CallbackMetadata:{Item:[{Name:'Amount',Value:2100},{Name:'MpesaReceiptNumber',Value:'QCOMBO12345'},{Name:'PhoneNumber',Value:254712345678}]}};
@@ -203,6 +203,8 @@ test('successful combined callback posts rent once, records one shared receipt a
     assert.deepEqual(issued,[water.id],'a duplicate callback must not issue a second Hydro recharge');
     const count=(await query('SELECT count(*)::int n FROM rent_receipts WHERE payment_id=$1',[rent.id])).rows[0].n;
     assert.equal(count,1);
+    const links=(await query('SELECT cp.checkout_request_id,rp.checkout_request_id rent_checkout,t.checkout_request_id water_checkout FROM combined_payments cp JOIN rent_payments rp ON rp.id=cp.rent_payment_id JOIN transactions t ON t.id=cp.water_transaction_id WHERE cp.id=$1',[combined.id])).rows[0];
+    assert.deepEqual(links,{checkout_request_id:'ws_CO_COMBO_1',rent_checkout:'ws_CO_COMBO_1',water_checkout:'ws_CO_COMBO_1'});
   }finally{await db.close();}
 });
 
