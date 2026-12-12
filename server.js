@@ -445,7 +445,7 @@ async function startPayment({ meter, phone, amount }) {
   } catch (e) {
     const unconfirmed = e.definite !== true;
     log('STK_PUSH_FAILED', { transactionId: id, unconfirmed, meter: String(meter).slice(-4), phone: String(phone).slice(0, 5) + '****' + String(phone).slice(-3), error: e.message });
-    await pool.query(`UPDATE transactions SET status='FAILED', result_desc=$2, updated_at=now() WHERE id=$1 AND status='PENDING_PAYMENT'`,
+    await pool.query(`UPDATE transactions SET status='FAILED', result_desc=$2, updated_at=now() WHERE id=$1 AND (status='PENDING_PAYMENT' OR (status='NEEDS_REVIEW' AND last_error='No callback or query result after 30 min'))`,
       [id, `${unconfirmed ? UNCONFIRMED_STK : 'stk push error'}: ${e.message}`]);
     const latest = (await pool.query('SELECT status FROM transactions WHERE id=$1', [id])).rows[0];
     if (latest && ['PAID','ISSUING','RETRY','TOKEN_ISSUED'].includes(latest.status)) return { status: 200, body: { ok: true, transactionId: id, recovered: true } };
@@ -848,7 +848,7 @@ app.post('/api/mpesa/callback/:secret', async (req, res) => {
     if (code !== 0) {
       await pool.query(
         `UPDATE transactions SET status='FAILED', result_desc=$2, updated_at=now()
-          WHERE checkout_request_id=$1 AND status='PENDING_PAYMENT'`,
+          WHERE checkout_request_id=$1 AND (status='PENDING_PAYMENT' OR (status='NEEDS_REVIEW' AND last_error='No callback or query result after 30 min'))`,
         [checkoutId, cb.ResultDesc || `ResultCode ${code}`]);
       return;
     }
@@ -1626,28 +1626,92 @@ async function worker() {
     // 2. callback never arrived? ask Daraja directly
     const stale = await pool.query(
       `SELECT id, checkout_request_id FROM transactions
-        WHERE status='PENDING_PAYMENT' AND checkout_request_id IS NOT NULL AND combined_payment_id IS NULL
-          AND created_at < now() - interval '90 seconds' AND created_at > now() - interval '30 minutes'
+        WHERE checkout_request_id IS NOT NULL AND combined_payment_id IS NULL
+          AND (status='PENDING_PAYMENT' OR (status='NEEDS_REVIEW' AND last_error='No callback or query result after 30 min'))
+          AND updated_at < now() - interval '90 seconds' AND created_at > now() - interval '24 hours'
         ORDER BY created_at LIMIT 20`);
     for (const r of stale.rows) {
       try {
         const q = await stkQuery(r.checkout_request_id);
-        if (q.ResultCode === undefined) continue; // still being processed
+        if (q.ResultCode === undefined) { await pool.query("UPDATE transactions SET updated_at=now() WHERE id=$1", [r.id]); continue; }
         log('STK_QUERY_RESULT', { transactionId: r.id, checkoutId: r.checkout_request_id, resultCode: q.ResultCode, resultDesc: q.ResultDesc });
         if (String(q.ResultCode) === '0') {
           const c = await pool.query(
             `UPDATE transactions SET status='PAID', paid_at=now(), updated_at=now()
-              WHERE id=$1 AND status='PENDING_PAYMENT' RETURNING id`, [r.id]);
+              WHERE id=$1 AND (status='PENDING_PAYMENT' OR (status='NEEDS_REVIEW' AND last_error='No callback or query result after 30 min')) RETURNING id`, [r.id]);
           if (c.rows[0]) await issueToken(r.id, true);
         } else {
           await pool.query(
             `UPDATE transactions SET status='FAILED', result_desc=$2, updated_at=now()
-              WHERE id=$1 AND status='PENDING_PAYMENT'`, [r.id, q.ResultDesc || 'Payment not completed']);
+              WHERE id=$1 AND (status='PENDING_PAYMENT' OR (status='NEEDS_REVIEW' AND last_error='No callback or query result after 30 min'))`, [r.id, q.ResultDesc || 'Payment not completed']);
         }
       } catch (e) {
         // "Still being processed" comes back as an HTTP error; anything else is worth a log line.
-        if (!/being processed/i.test(e.message)) log('stk query failed', r.id, e.message);
+        if (!/being processed/i.test(e.message)) log('stk query failed', r.id, e.message); await pool.query("UPDATE transactions SET updated_at=now() WHERE id=$1", [r.id]).catch(() => {});
       }
+    }
+
+    // 2a. Combined rent + water STK failures can be verified by Daraja too.
+    // A non-zero query ResultCode is a definitive failed/cancelled/timed-out payment.
+    // ResultCode 0 is deliberately NOT enough to allocate: query responses do not carry
+    // the amount/receipt metadata required to split a combined payment safely.
+    const combinedStale = await pool.query(
+      `SELECT id, checkout_request_id, rent_payment_id, water_transaction_id
+         FROM combined_payments
+        WHERE status IN ('pending','review') AND checkout_request_id IS NOT NULL AND mpesa_receipt IS NULL
+          AND (status='pending' OR failure_reason LIKE 'No amount-bearing M-Pesa callback%' OR failure_reason LIKE 'STK request outcome uncertain%')
+          AND updated_at < now() - interval '90 seconds'
+          AND created_at > now() - interval '24 hours'
+        ORDER BY created_at LIMIT 20`);
+    for (const c of combinedStale.rows) {
+      try {
+        const q = await stkQuery(c.checkout_request_id);
+        if (q.ResultCode === undefined || String(q.ResultCode) === '0') { await pool.query("UPDATE combined_payments SET updated_at=now() WHERE id=$1", [c.id]); continue; }
+        const reason = `Safaricom confirmed payment failure (ResultCode ${q.ResultCode}): ${q.ResultDesc || 'Payment was not completed.'}`;
+        const client = await pool.connect();
+        try {
+          await client.query('BEGIN');
+          const locked = (await client.query(
+            `SELECT status, mpesa_receipt FROM combined_payments WHERE id=$1 FOR UPDATE`, [c.id])).rows[0];
+          if (locked && ['pending','review'].includes(locked.status) && !locked.mpesa_receipt) {
+            await client.query(
+              `UPDATE combined_payments SET status='failed', failure_reason=$2, updated_at=now()
+                WHERE id=$1 AND status IN ('pending','review') AND mpesa_receipt IS NULL`, [c.id, reason]);
+            await client.query(
+              `UPDATE rent_payments SET status='failed', notes=$2, updated_at=now()
+                WHERE id=$1 AND status IN ('pending','review') AND mpesa_receipt IS NULL`, [c.rent_payment_id, reason]);
+            await client.query(
+              `UPDATE transactions SET status='FAILED', result_desc=$2, last_error=$2, updated_at=now()
+                WHERE id=$1 AND status IN ('PENDING_PAYMENT','NEEDS_REVIEW') AND mpesa_receipt IS NULL`, [c.water_transaction_id, reason]);
+            log('COMBINED_STK_AUTO_FAILED', { combinedPaymentId: c.id, checkoutId: c.checkout_request_id, resultCode: q.ResultCode, resultDesc: q.ResultDesc });
+          }
+          await client.query('COMMIT');
+        } catch (e) { await client.query('ROLLBACK').catch(() => {}); throw e; }
+        finally { client.release(); }
+      } catch (e) { log('combined STK query failed', c.id, e.message); await pool.query("UPDATE combined_payments SET updated_at=now() WHERE id=$1", [c.id]).catch(() => {}); }
+    }
+
+    // 2b. Rent-only STK requests use the same provider-side terminal-failure recovery.
+    // Do not auto-confirm from a query success; a callback with receipt + amount is required.
+    const rentStale = await pool.query(
+      `SELECT id, checkout_request_id FROM rent_payments
+        WHERE method='mpesa_stk' AND combined_payment_id IS NULL AND status IN ('pending','review')
+          AND checkout_request_id IS NOT NULL
+          AND updated_at < now() - interval '90 seconds'
+          AND created_at > now() - interval '24 hours'
+          AND (status='pending' OR notes LIKE 'STK request outcome uncertain%' OR notes LIKE 'Combined payment callback missing%')
+        ORDER BY created_at LIMIT 20`);
+    for (const r of rentStale.rows) {
+      try {
+        const q = await stkQuery(r.checkout_request_id);
+        if (q.ResultCode === undefined || String(q.ResultCode) === '0') { await pool.query("UPDATE rent_payments SET updated_at=now() WHERE id=$1", [r.id]); continue; }
+        const reason = `Safaricom confirmed payment failure (ResultCode ${q.ResultCode}): ${q.ResultDesc || 'Payment was not completed.'}`;
+        const failed = await pool.query(
+          `UPDATE rent_payments SET status='failed', notes=$2, updated_at=now()
+            WHERE id=$1 AND status IN ('pending','review') AND mpesa_receipt IS NULL
+            RETURNING id`, [r.id, reason]);
+        if (failed.rowCount) log('RENT_STK_AUTO_FAILED', { rentPaymentId: r.id, checkoutId: r.checkout_request_id, resultCode: q.ResultCode, resultDesc: q.ResultDesc });
+      } catch (e) { log('rent STK query failed', r.id, e.message); await pool.query("UPDATE rent_payments SET updated_at=now() WHERE id=$1", [r.id]).catch(() => {}); }
     }
 
     // 3. anything unresolved after 30 minutes goes to a person
