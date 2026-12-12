@@ -963,6 +963,15 @@ test('rent admin inline JavaScript parses without syntax errors', () => {
 });
 
 
+test('manager rent UI does not request finance-only queues or show finance actions', () => {
+  const html=fs.readFileSync(path.join(__dirname,'..','admin.html'),'utf8');
+  assert.ok(html.includes("manager?Promise.resolve({items:[]}):api('/api/admin/rent/payments/unallocated')"));
+  assert.ok(html.includes("manager?Promise.resolve({settings:{allocation_rule:'oldest_due_first'}}):api('/api/admin/rent/settings')"));
+  assert.ok(html.includes("const tenancy=a.lease_id?"));
+  assert.ok(html.includes("staffRole==='manager'?['create','tenancies','reconcile','agreements','operations','notifications']"));
+  assert.ok(html.includes("Read only"));
+});
+
 test('an open rent dispute holds reminders until a manager resolves it', async () => {
   const f = await fixture();
   try {
