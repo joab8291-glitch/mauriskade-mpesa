@@ -67,7 +67,7 @@ test('a Paybill transaction code already used as a manual reference is held for 
   const pool = { query: async (sql, args) => {
     calls.push(sql);
     if (sql.includes('SELECT * FROM rent_leases')) return { rows: [] };
-    if (sql.includes('SELECT id,mpesa_receipt,external_reference')) return { rows: [{ id: 'manual-1', mpesa_receipt: null, external_reference: 'QABC123XYZ' }] };
+    if (sql.includes("SELECT 'rent_payment' AS source")) return { rows: [{ source:'rent_payment',id:'manual-1',mpesa_receipt:null,external_reference:'QABC123XYZ' }] };
     if (sql.includes('INSERT INTO admin_actions')) return { rows: [], rowCount: 1 };
     throw new Error('Unexpected SQL: ' + sql);
   }};
@@ -76,6 +76,20 @@ test('a Paybill transaction code already used as a manual reference is held for 
   assert.equal(calls.some(sql => sql.includes('INSERT INTO rent_payments')), false);
 });
 
+
+test('a Paybill rent callback rejects a receipt already recorded in the water ledger', async () => {
+  const calls=[];
+  const pool={query:async(sql,args)=>{
+    calls.push(sql);
+    if(sql.includes('SELECT * FROM rent_leases'))return {rows:[]};
+    if(sql.includes("SELECT 'rent_payment' AS source"))return {rows:[{source:'water_transaction',id:'water-1',mpesa_receipt:'WATERREC001',external_reference:null}]};
+    if(sql.includes('INSERT INTO admin_actions'))return {rows:[],rowCount:1};
+    throw new Error('Unexpected SQL: '+sql);
+  }};
+  const result=await processRentC2B(pool,{TransID:'WATERREC001',BillRefNumber:'RENT-ROOM1',TransAmount:5000});
+  assert.equal(result.referenceCollision,true);
+  assert.equal(calls.some(sql=>sql.includes('INSERT INTO rent_payments')),false);
+});
 
 test('generic Mauriskade rent and combined receipts do not depend on revoked artwork', () => {
   const { makeReceiptPdf } = require('../rent');
