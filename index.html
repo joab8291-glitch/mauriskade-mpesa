@@ -3,9 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<!-- Use the unified tenant, staff and owner sign-in at /admin; do not render the retired root login. -->
-<script>window.location.replace("/admin");</script>
-<noscript><meta http-equiv="refresh" content="0;url=/admin"></noscript>
+<!-- Keep the legacy login hidden while checking for an existing tenant session. Unauthenticated users are sent to the unified /admin sign-in. -->
+<style>html{visibility:hidden}</style>
 <title>Mauriskade Management Bill Payment | M-Pesa Water Top-Up</title>
 <meta name="description" content="Pay your Mauriskade Management water bill securely with M-Pesa and top up your water meter credit. Choose an amount, approve the payment prompt and receive your water token.">
 <link rel="canonical" href="https://property.mauriskade.co.ke/">
@@ -1448,7 +1447,6 @@ document.addEventListener('click',function(event){const button=event.target.clos
   // together. The customer page is static on Vercel while its API is on Render;
   // parallel requests avoid paying two separate cross-region round trips (and
   // ensure both requests share the same Render cold start when the API is idle).
-  show('login', false);
   (async () => {
     const [configResult, sessionResult] = await Promise.allSettled([
       api('/api/config'),
@@ -1463,13 +1461,15 @@ document.addEventListener('click',function(event){const button=event.target.clos
     renderChips();
 
     if (sessionResult.status === 'fulfilled') {
+      document.documentElement.style.visibility = 'visible';
       enter(sessionResult.value.me);
     } else if (sessionResult.reason && sessionResult.reason.status === 401) {
       // One shared entry point for tenant, staff and owner authentication.
       // A successful tenant sign-in returns here with the existing tenant session cookie.
       window.location.replace('/admin');
     } else {
-      show('login', false);
+      // Do not expose the retired root login, even during API/network failures.
+      window.location.replace('/admin');
     }
   })();
 })();
