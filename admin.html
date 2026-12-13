@@ -756,6 +756,15 @@ body{background:var(--mk-bg);color:var(--mk-navy)}
 @media(max-width:1100px){.home-rent-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.home-report-grid{grid-template-columns:1fr 1fr}}
 @media(max-width:760px){
  .content{padding:12px 14px 38px}
+ /* Keep the menu at the far left, centre the Mauriskade brand, and anchor refresh at the far right. */
+ #app .topbar{grid-template-columns:minmax(0,1fr)}
+ #app .topbar-main{width:100%;display:grid;grid-template-columns:48px minmax(0,1fr) 48px;align-items:center;gap:10px}
+ #app .topbar-main #drawerToggle{grid-column:1;grid-row:1;justify-self:start}
+ #app .topbar-main .topbar-brand{grid-column:2;grid-row:1;justify-self:center;display:flex;align-items:center;justify-content:center;gap:9px;min-width:0;white-space:nowrap}
+ #app .topbar-main #refresh{grid-column:3;grid-row:1;justify-self:end}
+ #app .topbar-main .topbar-icon{width:48px;height:48px;min-height:48px;border-radius:14px}
+ #app .topbar-main .topbar-brand-mark{width:42px;height:42px;border-radius:13px}
+ #app .topbar-search{grid-column:1/-1;grid-row:2;width:100%}
  .topbar{grid-template-columns:minmax(0,1fr) auto;gap:10px;margin:0 -14px 16px;padding:11px 14px;border-width:0 0 1px;border-radius:0}
  .topbar-main{gap:9px}
  .topbar-brand{font-size:1.02rem}
