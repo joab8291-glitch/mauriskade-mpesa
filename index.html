@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <!-- Keep the legacy login hidden while checking for an existing tenant session. Unauthenticated users are sent to the unified /admin sign-in. -->
-<style>html{visibility:hidden}</style>
+
 <title>Mauriskade Management Bill Payment | M-Pesa Water Top-Up</title>
 <meta name="description" content="Pay your Mauriskade Management water bill securely with M-Pesa and top up your water meter credit. Choose an amount, approve the payment prompt and receive your water token.">
 <link rel="canonical" href="https://property.mauriskade.co.ke/">
@@ -13,7 +13,18 @@
 <meta property="og:title" content="Mauriskade Management Bill Payment">
 <meta property="og:description" content="Top up your Mauriskade Management meter using M-Pesa and receive your water token online.">
 <meta name="theme-color" content="#0a4f82">
-<style>
+
+
+
+
+
+
+
+
+
+<style id="mauriskade-portal-styles">
+html{visibility:hidden}
+
 /* Critical shared theme inlined to avoid a render-blocking stylesheet request. */
 /* Shared look for the customer portal, the admin dashboard and the legal pages.
    Light "water" theme: deep-blue header band, white cards, sky-blue card headers, green for money actions.
@@ -146,8 +157,6 @@ tbody tr:hover td{background:#f8fbfe}
 .password-toggle:hover{background:#dff0f5}
 .password-toggle:focus-visible{outline:3px solid #36a8c0;outline-offset:2px}
 
-</style>
-<style>
 /* Customer portal layout. Colours, buttons, cards, chips and tables come from /theme.css. */
 
 /* ---- header band, user menu and meter badge ---- */
@@ -265,8 +274,7 @@ main[data-state=login],main[data-state=pw]{grid-template-columns:minmax(0,28rem)
   @keyframes rise{from{opacity:0;transform:translateY(10px)}}
 }
 @media(prefers-reduced-motion:reduce){.lcd-digits span{animation:none;opacity:1}.status-dot.live{animation:none}}
-</style>
-<style>
+
 /* ===== Mauriskade Management customer portal: light utility/fintech theme ===== */
 :root{color-scheme:light;--text:#17334a;--muted:#647e91;--aqua:#087f9b;--foam:#dff8f1;--link:#087f9b;--line:#dce8ed;--danger:#c83d4d}
 html{background:#f3f7f9}
@@ -360,8 +368,7 @@ main[data-portal-tab="rent"] #view-rent{display:block}
 main[data-portal-tab="overview"] #recent,main[data-portal-tab="rent"] #recent,main[data-portal-tab="payments"] #recent,main[data-portal-tab="agreement"] #recent{display:none}
 @media(max-width:850px){.portal-overview-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.portal-quick-grid{grid-template-columns:1fr}}
 @media(max-width:560px){.portal-nav-inner{width:100%;padding:8px 12px}.portal-tab{padding:0 12px;font-size:.79rem}.portal-welcome{padding:22px 19px}.portal-welcome-mark{width:52px;height:52px}.portal-overview-grid{gap:8px}.portal-stat{grid-template-columns:30px 1fr;gap:4px 8px;padding:12px 10px}.portal-stat-icon{width:30px;height:30px}.portal-stat strong{font-size:1rem}.portal-stat>span:nth-child(2){font-size:.68rem}.portal-stat small{font-size:.64rem}.portal-stat button{font-size:.7rem}}
-</style>
-<style>
+
 body[data-state="login"]{background:radial-gradient(ellipse at 50% 36%,rgba(11,142,153,.09),transparent 42%),linear-gradient(180deg,#eaf3f7 0,#f7fafb 54%,#f1f6f8 100%)}
 body[data-state="login"] .hero{padding:21px 0 24px;border-radius:0 0 28px 28px;box-shadow:0 12px 34px rgba(7,55,83,.13)}
 body[data-state="login"] .hero-in{width:min(100% - 40px,1120px)}
@@ -389,9 +396,7 @@ body[data-state="login"] #loginMsg{min-height:1.2em;margin:8px 0 0;text-align:ce
 body[data-state="login"] .site-foot{width:min(100% - 32px,1120px);margin:0 auto}
 @media(max-width:600px){body[data-state="login"] .hero{padding:17px 0 20px;border-radius:0 0 21px 21px}body[data-state="login"] .hero-in{width:calc(100% - 30px)}body[data-state="login"] main{width:calc(100% - 28px);min-height:calc(100svh - 72px);padding:32px 0 38px}body[data-state="login"] #view-login{border-radius:22px}body[data-state="login"] #view-login .login-card-head{padding:28px 22px 18px}body[data-state="login"] #view-login .card-body{padding:22px 22px 26px}}
 @media(prefers-reduced-motion:no-preference){body[data-state="login"] #view-login{animation:loginLift .55s cubic-bezier(.2,.75,.25,1) both}@keyframes loginLift{from{opacity:0;transform:translateY(14px) scale(.99)}to{opacity:1;transform:none}}}
-</style>
 
-<style>
 /* PageSpeed: keep the initial mobile layout stable while session state resolves. */
 main[data-state="login"]{min-height:clamp(460px,calc(100svh - 150px),760px);align-content:start}
 @media(max-width:600px){body[data-state="login"] main{min-height:calc(100svh - 72px)}}
@@ -404,8 +409,7 @@ body{font-family:Inter,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
 input::placeholder{color:#647987}
 /* Avoid entrance motion being counted as unexpected visual movement. */
 @media(prefers-reduced-motion:no-preference){body[data-state="login"] #view-login{animation:none}}
-</style>
-<style>
+
 /* Tenant workspace: shared design language with admin, simplified for resident tasks */
 :root{--tenant-shell:#18272d;--tenant-accent:#129dce;--tenant-canvas:#f4f6f9;--tenant-ink:#202b32;--tenant-muted:#71818b;--tenant-line:#e5eaf0}
 html,body{background:var(--tenant-canvas);color:var(--tenant-ink);font-family:Inter,ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif}
@@ -491,9 +495,7 @@ button,.btn{border-radius:10px}
  .portal-overview-grid{grid-template-columns:1fr}
  .portal-stat{min-height:0}
 }
-</style>
 
-<style>
 /* Mauriskade tenant portal: responsive account experience */
 :root{--tenant-canvas:#f4f7f9;--tenant-line:#e2e9ed;--tenant-ink:#17394c;--tenant-muted:#607887}
 body{background:var(--tenant-canvas);color:var(--tenant-ink);font-family:Inter,system-ui,-apple-system,"Segoe UI",sans-serif}
