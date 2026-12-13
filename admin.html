@@ -720,8 +720,10 @@ body{background:var(--mk-bg);color:var(--mk-navy)}
 .dashboard-welcome{position:relative;display:flex;align-items:center;justify-content:space-between;gap:20px;min-height:148px;margin:0 0 28px;padding:28px 34px;overflow:hidden;border:1px solid rgba(255,255,255,.2);border-radius:24px;background:radial-gradient(circle at 82% 15%,rgba(111,205,231,.28),transparent 34%),linear-gradient(115deg,#083f6b 0%,#0a5b8d 55%,#248db0 100%);box-shadow:0 16px 34px rgba(10,79,130,.16)}
 .dashboard-welcome:after{content:"";position:absolute;width:270px;height:270px;right:7%;top:-165px;border:1px solid rgba(255,255,255,.13);border-radius:50%;box-shadow:0 0 0 28px rgba(255,255,255,.035),0 0 0 58px rgba(255,255,255,.025);pointer-events:none}
 .welcome-eyebrow{display:block;margin-bottom:8px;color:#c5e5f3;font-size:.72rem;font-weight:800;letter-spacing:.16em}
-.dashboard-welcome h1{margin:0;color:#fff;font-size:clamp(1.55rem,3vw,2.15rem);font-weight:850;letter-spacing:-.045em}
-.live-chip{position:relative;z-index:1;display:inline-flex;align-items:center;gap:9px;padding:10px 15px;border:1px solid rgba(255,255,255,.28);border-radius:999px;background:rgba(255,255,255,.12);color:#fff;font-size:.82rem;font-weight:750;white-space:nowrap}
+.dashboard-welcome>div{position:relative;z-index:1;min-width:0}
+.dashboard-welcome h1{margin:0;color:#fff;font-size:clamp(1.55rem,3vw,2.15rem);font-weight:850;letter-spacing:-.045em;line-height:1.12}
+.dashboard-welcome p{margin:8px 0 0;color:#d7eaf4;font-size:clamp(.9rem,1.5vw,1.05rem);font-weight:550;letter-spacing:.015em;line-height:1.4}
+.live-chip{position:relative;z-index:1;display:inline-flex;align-items:center;gap:9px;padding:10px 15px;border:1px solid rgba(255,255,255,.28);border-radius:999px;background:rgba(255,255,255,.12);color:#fff;font-size:.82rem;font-weight:750;white-space:nowrap;flex:none}
 .live-chip i{width:8px;height:8px;border-radius:50%;background:#65e3a8;box-shadow:0 0 0 4px rgba(101,227,168,.16)}
 .home-section-heading{display:flex;align-items:flex-end;justify-content:space-between;gap:16px;margin:0 0 15px;padding:0 2px}
 .section-kicker{display:block;margin-bottom:5px;color:#6c8799;font-size:.68rem;font-weight:850;letter-spacing:.15em}
@@ -759,7 +761,7 @@ body{background:var(--mk-bg);color:var(--mk-navy)}
  .topbar-brand-mark{width:39px;height:39px}
  .topbar-search{grid-column:1/-1;grid-row:2;max-width:none}
  .topbar-search input{height:46px}
- .dashboard-welcome{min-height:132px;margin-bottom:23px;padding:23px 22px;border-radius:20px}
+ .dashboard-welcome{min-height:0;align-items:flex-start;flex-direction:column;gap:14px;margin-bottom:23px;padding:23px 22px;border-radius:20px}
  .home-section-heading{align-items:flex-start;flex-direction:column;margin-bottom:13px}
  .home-link{min-height:38px;padding:0 11px}
  .home-rent-grid{gap:11px;margin-bottom:18px}
@@ -775,7 +777,7 @@ body{background:var(--mk-bg);color:var(--mk-navy)}
 @media(max-width:420px){
  .content{padding-inline:11px}
  .topbar{margin-inline:-11px;padding-inline:11px}
- .dashboard-welcome{align-items:flex-start;flex-direction:column;gap:14px;padding:20px}
+ .dashboard-welcome{gap:12px;padding:20px}
  .live-chip{padding:8px 12px}
  .home-rent-grid{gap:9px}
  .home-metric{min-height:116px;padding:12px 10px;grid-template-columns:31px minmax(0,1fr);column-gap:8px}
@@ -931,7 +933,7 @@ body{background:var(--mk-bg);color:var(--mk-navy)}
     <div id="message" class="notice" role="status" aria-live="polite" hidden></div>
 
     <section data-tab="overview" aria-label="Overview">
-      <div class="dashboard-welcome"><div><h1>Mauriskade Apartments</h1><p>Management Overview</p></div><span class="live-chip"><i></i>Live operations</span></div>
+      <div class="dashboard-welcome"><div><h1>Mauriskade Apartments</h1><p>Management Overview</p></div><span class="live-chip"><i></i>Live Operations</span></div>
       <div class="home-section-heading"><div><span class="section-kicker">PROPERTY FINANCE</span><h2>Rent dashboard &amp; reports</h2></div><button class="home-link" type="button" data-home-tab="rent" data-home-page="reports">Open rent reports <span>→</span></button></div>
       <div class="home-rent-grid">
         <article class="home-metric"><span class="home-metric-icon indigo"><svg class="ico"><use href="#a-wallet"/></svg></span><span class="home-metric-label">Expected rent</span><strong id="homeRentExpected">—</strong><small>Scheduled this month</small></article>
