@@ -452,6 +452,27 @@ function registerRentRoutes({app,pool,requireUser,requireReady,normPhone,darajaP
   if(p.status==='reversed'||p.receipt_status==='reversed')res.setHeader('X-Receipt-Status','REVERSED');
   res.setHeader('Content-Type','application/pdf');res.setHeader('Content-Disposition','inline; filename="'+p.receipt_number+'.pdf"');res.send(pdf);
  }));
+
+ app.get(admin+'/leases/:id/records',wrap(async(req,res)=>{
+  const role=req.adminActor?.role||'owner';
+  const l=(await pool.query("SELECT l.*,COALESCE(l.tenant_phone,m.phone) AS phone FROM rent_leases l LEFT JOIN meters m ON m.meter_code=l.meter_code WHERE l.id=$1",[req.params.id])).rows[0];
+  if(!l)return res.status(404).json({ok:false,message:'Tenancy not found.'});
+  if(role==='caretaker'){
+   const allowed=(await pool.query("SELECT 1 FROM property_units WHERE id=$1 AND property_id=ANY($2::uuid[]) UNION ALL SELECT 1 FROM property_units WHERE meter_code=$3 AND property_id=ANY($2::uuid[]) LIMIT 1",[l.property_unit_id,req.adminActor.assignedPropertyIds||[],l.meter_code])).rowCount;
+   if(!allowed)return res.status(403).json({ok:false,message:'This tenancy is outside your assigned properties.'});
+  }
+  const [charges,payments,water,agreements,deposits]=await Promise.all([
+   pool.query("SELECT c.id,c.period_start,c.period_end,c.due_date,c.amount,c.voided_at,COALESCE(SUM(a.amount) FILTER (WHERE a.reversed_at IS NULL),0)::int paid,(c.amount-COALESCE(SUM(a.amount) FILTER (WHERE a.reversed_at IS NULL),0))::int balance FROM rent_charges c LEFT JOIN rent_allocations a ON a.charge_id=c.id WHERE c.lease_id=$1 GROUP BY c.id ORDER BY c.due_date DESC,c.created_at DESC",[l.id]),
+   pool.query("SELECT p.id,p.amount,p.method,p.status,p.mpesa_receipt,p.external_reference,p.payment_reference,p.paper_receipt_number,p.transaction_time,p.created_at,p.verification_note,p.reversal_note,r.receipt_number FROM rent_payments p LEFT JOIN rent_receipts r ON r.payment_id=p.id WHERE p.lease_id=$1 ORDER BY COALESCE(p.transaction_time,p.created_at) DESC",[l.id]),
+   l.meter_code?pool.query("SELECT id,amount,status,mpesa_receipt,hydro_recharge_no,token,water_volume,paid_at,created_at FROM transactions WHERE meter_number=$1 ORDER BY COALESCE(paid_at,created_at) DESC LIMIT 500",[l.meter_code]):Promise.resolve({rows:[]}),
+   pool.query("SELECT "+agreementMeta+" FROM tenancy_agreements WHERE lease_id=$1 ORDER BY version DESC",[l.id]),
+   pool.query("SELECT COALESCE(SUM(CASE WHEN kind IN ('received','transfer_in') THEN amount WHEN kind IN ('deduction','refund','transfer_out') THEN -amount ELSE 0 END),0)::int balance FROM rent_deposit_transactions WHERE lease_id=$1",[l.id])
+  ]);
+  const rentCharged=charges.rows.filter(x=>!x.voided_at).reduce((n,x)=>n+Number(x.amount||0),0);
+  const rentCollected=payments.rows.filter(x=>['confirmed','allocated'].includes(x.status)).reduce((n,x)=>n+Number(x.amount||0),0);
+  res.json({ok:true,lease:l,charges:charges.rows,payments:payments.rows,water:water.rows,agreements:agreements.rows,summary:{rent_charged:rentCharged,rent_collected:rentCollected,rent_outstanding:Math.max(0,rentCharged-rentCollected),deposit_balance:Number(deposits.rows[0]?.balance||0)}});
+ }));
+
  app.get(admin+'/leases',wrap(async(req,res)=>{
   const role=req.adminActor?.role||'owner';let sql,params=[];
   if(role==='caretaker'){sql=`SELECT l.id,l.meter_code,l.tenant_name,l.unit_label,l.start_date,l.end_date,l.status FROM rent_leases l LEFT JOIN property_units u ON u.id=l.property_unit_id OR (l.property_unit_id IS NULL AND u.meter_code=l.meter_code) WHERE u.property_id=ANY($1::uuid[]) ORDER BY l.created_at DESC`;params=[req.adminActor.assignedPropertyIds||[]];}
