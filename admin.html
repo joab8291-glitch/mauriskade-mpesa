@@ -10,7 +10,23 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Martian+Mono:wght@400;500&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="/theme.css">
-<style>
+
+
+
+
+
+
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Outfit:wght@500;600;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+
+
+
+
+
+
+
+<style id="mauriskade-admin-styles">
 /* Admin dashboard layout. Colours, tables, pills and notices come from /theme.css. */
 body{font-size:15px}
 .hidden{display:none!important}
@@ -234,8 +250,7 @@ button:focus-visible,#tabs button:focus-visible{outline:3px solid #4ac3e7;outlin
 #rentShortcuts button[aria-current=page]{background:rgba(30,160,180,.18);border-color:rgba(92,205,216,.22);color:#fff}
 #rentShortcuts button .ico{width:17px;height:17px;flex:none}
 @media(max-height:760px){#rentShortcuts{max-height:34vh}}
-</style>
-<style>
+
 /* ===== Mauriskade admin: clean light SaaS workspace ===== */
 :root{color-scheme:light;--bg:#f3f7f9;--panel:#fff;--line:#e1e9ed;--text:#17364b;--muted:#6c8291;--blue:#087f9b;--green:#15966a;--red:#c94352;--amber:#a86a12;--shadow:0 12px 34px rgba(26,67,88,.07)}
 html{background:#f3f7f9}
@@ -415,9 +430,6 @@ tr:hover td{background:#f7fbfc}
 #rent-staff #opsStaffPanel .table-wrap{margin-top:22px}
 @media(max-width:760px){.file-picker{gap:10px;padding:12px}.file-picker-action{font-size:.75rem;padding:7px 9px}#rent-operations>.bar{padding:18px;flex-direction:column}#rent-operations .ops-accordion-body{padding:10px}#rent-staff #opsStaffPanel .form{grid-template-columns:1fr}#rent-staff #opsStaffPanel .form button{grid-column:auto}}
 
-</style>
-
-<style>
 /* Mauriskade responsive workspace system */
 :root{--ui-canvas:#f4f7f9;--ui-surface:#fff;--ui-border:#e2e9ed;--ui-ink:#17394c;--ui-muted:#607887;--ui-accent:#087f9b;--ui-accent-soft:#e9f6f7;--ui-radius:16px;--ui-shadow:0 4px 18px rgba(19,55,72,.045)}
 html{background:var(--ui-canvas)}
@@ -530,9 +542,7 @@ input,select,textarea{min-width:0}
  .side-nav-list button,#tabs button,#rentShortcuts button{font-size:.82rem;padding:10px 11px}
  .side-foot button{min-height:42px}
 }
-</style>
 
-<style>
 /* Clear, explicit Admin / Staff sign-in choice */
 .auth-mode-switch{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:18px 0 16px}
 .auth-mode-button{display:flex;align-items:center;gap:11px;min-height:72px;padding:12px;text-align:left;border:1px solid #dce7ec;border-radius:14px;background:#f7fafb;color:#17394c;cursor:pointer;transition:border-color .16s,background .16s,box-shadow .16s}
@@ -584,11 +594,7 @@ input,select,textarea{min-width:0}
  .side-rent-group{min-width:260px}
  .side-rent-group .side-nav-list button,#rentShortcuts button{font-size:.74rem;padding:8px;min-height:38px}
 }
-</style>
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Outfit:wght@500;600;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-<style>
+
 /* Unified mobile-first Mauriskade sign-in */
 #authPanel{display:flex;flex-direction:column;min-height:100svh;padding:0;background:#f1f7fb;color:#12263a;gap:0}#authPanel:before,#authPanel:after{display:none!important}
 .login-header{height:68px;min-height:68px;width:100%;display:flex;align-items:center;padding:0 20px;background:#fff;border-bottom:1px solid #dce6ee;box-shadow:none}
@@ -628,8 +634,7 @@ input,select,textarea{min-width:0}
 @media(max-width:420px){.login-stage{padding:20px 14px 26px}#authPanel .auth-card{padding:24px 20px;border-radius:24px}.login-header{padding:0 16px}.login-subtabs{gap:4px}.login-subtabs button{padding:8px 9px;font-size:10px}.login-subtabs button span{display:block;margin-top:2px}}
 @media(max-height:700px){.login-stage{align-items:flex-start;padding-top:18px;padding-bottom:18px}#authPanel .auth-card{padding-top:22px;padding-bottom:22px}.login-role-tabs{margin-bottom:17px}#authPanel .field{margin-bottom:13px}.login-footer{margin-top:13px;padding-top:11px}}
 @media(prefers-reduced-motion:reduce){#authPanel *{transition:none!important}}
-</style>
-<style>
+
 /* 720px reference canvas uses a 2x scale: interactive controls are at least 48 CSS px (96 design px). */
 /* Mauriskade mobile admin workspace refresh */
 :root{--bg:#f1f7fb;--canvas:#f1f7fb;--surface:#fff;--line:#dce6ee;--ink:#12263a;--navy:#12263a;--muted:#5f6f80;--primary:#0a4f82;--accent:#0a4f82;--good:#16845b;--warn:#c17b13;--bad:#c33c4b;--font:"Plus Jakarta Sans",sans-serif}
@@ -695,8 +700,9 @@ html,body{min-height:100%;background:#f1f7fb;color:#12263a;font-family:"Plus Jak
 @media(min-width:760px){#app .content{max-width:1120px;padding-left:26px;padding-right:26px}#app .topbar{margin-left:-26px;margin-right:-26px;padding-left:26px;padding-right:26px}.home-rent-grid{grid-template-columns:repeat(4,minmax(0,1fr))}.home-report-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:520px){#app .content{padding:0 13px 32px}#app .topbar{margin-left:-13px;margin-right:-13px;padding-left:13px;padding-right:13px}.topbar-main{grid-template-columns:48px minmax(0,1fr) 48px;gap:7px}.topbar-icon{width:48px;height:48px;min-height:48px;border-radius:13px}.topbar-brand{font-size:18px}.topbar-brand-mark{width:33px;height:33px}.topbar-search{height:48px;min-height:48px}.dashboard-welcome{min-height:98px;padding:18px;border-radius:16px}.dashboard-welcome h1{font-size:24px}.home-section-heading{align-items:flex-start}.home-section-heading h2{font-size:17px}.home-link{padding:7px 0;font-size:10px}.home-rent-grid{gap:9px}.home-metric{min-height:128px;padding:12px;gap:6px}.home-metric strong{font-size:18px}.home-metric-label{font-size:10px}.home-report-card{padding:14px}.home-month-card,.home-arrears-card{padding:10px}}
 @media(prefers-reduced-motion:reduce){#adminDrawer.side,.drawer-backdrop,.drawer-chevron{transition:none!important}}
-</style><style>#app .topbar:before,#app .topbar:after{content:none!important;display:none!important}</style>
-<style id="mauriskade-dashboard-polish">
+
+#app .topbar:before,#app .topbar:after{content:none!important;display:none!important}
+
 /* Executive dashboard layout — clear hierarchy, compact mobile rhythm */
 :root{--mk-navy:#12263a;--mk-blue:#0a4f82;--mk-bg:#f1f7fb;--mk-muted:#647789;--mk-line:#dce6ee}
 body{background:var(--mk-bg);color:var(--mk-navy)}
@@ -779,13 +785,9 @@ body{background:var(--mk-bg);color:var(--mk-navy)}
  .home-metric small{font-size:.64rem}
 }
 @media(prefers-reduced-motion:reduce){.home-metric{transition:none}.home-metric:hover{transform:none}}
-</style>
 
-
-<style id="tenant-record-profile-styles">
 .tenant-record-modal[hidden]{display:none!important}.tenant-record-modal{position:fixed;inset:0;z-index:10050;display:grid;place-items:center;padding:20px}.tenant-record-backdrop{position:absolute;inset:0;background:rgba(8,28,45,.58);backdrop-filter:blur(4px)}.tenant-record-dialog{position:relative;z-index:1;width:min(1080px,100%);max-height:min(92vh,980px);overflow:auto;border:1px solid #dce6ee;border-radius:22px;background:#f7fafc;box-shadow:0 24px 80px rgba(4,27,46,.28);padding:24px}.tenant-record-header{display:flex;justify-content:space-between;align-items:flex-start;gap:14px;margin-bottom:18px}.tenant-record-header h2{margin:2px 0 4px;color:#12263a;font-size:1.55rem}.tenant-record-summary{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin-bottom:18px}.tenant-record-stat{background:#fff;border:1px solid #dce6ee;border-radius:14px;padding:14px;min-width:0}.tenant-record-stat span{display:block;color:#65798a;font-size:.75rem;font-weight:700}.tenant-record-stat strong{display:block;margin-top:5px;color:#12263a;font-size:1.18rem;overflow-wrap:anywhere}.tenant-record-tabs{display:flex;gap:7px;overflow-x:auto;padding:4px 0 12px;border-bottom:1px solid #dce6ee}.tenant-record-tabs button{white-space:nowrap;border:1px solid #dce6ee;border-radius:10px;padding:9px 13px;background:#fff;color:#37536a;font-weight:700}.tenant-record-tabs button.active{background:#0a4f82;border-color:#0a4f82;color:#fff}.tenant-record-body{padding-top:16px}.tenant-record-body .table-wrap{margin-top:10px}.tenant-record-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.tenant-record-field{padding:12px;background:#fff;border:1px solid #dce6ee;border-radius:12px;min-width:0}.tenant-record-field small{display:block;color:#718395}.tenant-record-field b{display:block;margin-top:4px;overflow-wrap:anywhere}.tenant-record-actions{display:flex;gap:8px;flex-wrap:wrap;margin:0 0 14px}.tenant-record-agreement{padding:18px;border:1px solid #dce6ee;border-radius:14px;background:#fff}.tenant-record-agreement h3{margin:0 0 6px}.tenant-record-empty{padding:24px;text-align:center;color:#6b7d8d;background:#fff;border:1px dashed #cbd9e3;border-radius:14px}.tenant-record-modal table{min-width:680px}.tenant-record-modal th{background:#edf4f8;color:#38556c}.tenant-record-modal td,.tenant-record-modal th{padding:10px 12px;font-size:.82rem}@media(max-width:700px){.tenant-record-modal{padding:0;place-items:end center}.tenant-record-dialog{width:100%;max-height:94dvh;border-radius:20px 20px 0 0;padding:17px 14px}.tenant-record-summary{grid-template-columns:repeat(2,minmax(0,1fr))}.tenant-record-grid{grid-template-columns:1fr}.tenant-record-header h2{font-size:1.25rem}}
 </style>
-
 </head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
