@@ -980,7 +980,7 @@ test('an open rent dispute holds reminders until a manager resolves it', async (
     const l = await f.lease({ start: '2026-01-01' });
     await f.query("UPDATE rent_leases SET tenant_phone='+254700000001' WHERE id=$1", [l.id]);
     await f.query(`INSERT INTO rent_charges(lease_id,period_start,period_end,due_date,amount,charge_type)
-      VALUES($1,'2026-12-01','2026-12-31','2026-12-09',5000,'rent')`, [l.id]);
+      VALUES($1,date_trunc('month',$2::date)::date,(date_trunc('month',$2::date)+interval '1 month - 1 day')::date,$2::date-3,5000,'rent')`, [l.id, today()]);
     const opened = await f.call('POST', `/api/admin/rent/disputes/${l.id}`, {
       description: 'Tenant disputes the outstanding rent balance',
       amount: 5000, followUpDate: today()

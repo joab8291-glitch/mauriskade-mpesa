@@ -642,6 +642,7 @@ table{font-variant-numeric:tabular-nums}
           </div>
           <button class="btn" id="loginBtn" type="submit">Sign in</button>
           <p class="msg" id="loginMsg" role="alert"></p>
+          <p class="hint" style="text-align:center;margin-top:14px">Staff or property owner? <a href="/admin">Use the shared sign-in page</a>.</p>
         </form>
       </div>
     </section>
@@ -1460,6 +1461,10 @@ document.addEventListener('click',function(event){const button=event.target.clos
 
     if (sessionResult.status === 'fulfilled') {
       enter(sessionResult.value.me);
+    } else if (sessionResult.reason && sessionResult.reason.status === 401) {
+      // One shared entry point for tenant, staff and owner authentication.
+      // A successful tenant sign-in returns here with the existing tenant session cookie.
+      window.location.replace('/admin');
     } else {
       show('login', false);
     }

@@ -590,6 +590,50 @@ input,select,textarea{min-width:0}
  .side-rent-group .side-nav-list button,#rentShortcuts button{font-size:.74rem;padding:8px;min-height:38px}
 }
 </style>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Outfit:wght@500;600;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<style>
+/* Unified mobile-first Mauriskade sign-in */
+#authPanel{display:flex;flex-direction:column;min-height:100svh;padding:0;background:#f1f7fb;color:#12263a;gap:0}#authPanel:before,#authPanel:after{display:none!important}
+.login-header{height:68px;min-height:68px;width:100%;display:flex;align-items:center;padding:0 20px;background:#fff;border-bottom:1px solid #dce6ee;box-shadow:none}
+.login-brand{display:inline-flex;align-items:center;gap:11px;color:#0a4f82;text-decoration:none;font:800 20px/1 "Outfit",sans-serif;letter-spacing:-.025em}
+.login-brand-mark{width:40px;height:40px;display:grid;place-items:center;border-radius:11px;background:#0a4f82}
+.login-brand-mark svg{width:30px;height:30px}
+.login-stage{width:100%;flex:1;display:flex;align-items:center;justify-content:center;padding:28px 20px 34px}
+#authPanel .auth-card{width:min(100%,680px);margin:0;padding:29px;border:1px solid #dce6ee;border-radius:28px;background:#fff;box-shadow:0 14px 40px rgba(20,58,84,.075);overflow:visible}
+.login-eyebrow{margin:0 0 7px;color:#2675a6;font:700 13px/1.4 "Plus Jakarta Sans",sans-serif;letter-spacing:.025em}
+#authPanel .auth-card h1{margin:0 0 22px;color:#12263a;font:700 clamp(25px,5vw,30px)/1.16 "Outfit",sans-serif;letter-spacing:-.035em}
+.login-role-tabs{display:grid;grid-template-columns:1fr 1fr;gap:5px;padding:5px;margin:0 0 24px;background:#eef4f8;border-radius:15px}
+.login-role-tabs button{min-width:0;min-height:48px;display:flex;align-items:center;justify-content:center;gap:8px;padding:8px 10px;border:0;border-radius:11px;background:transparent;color:#758493;box-shadow:none;font:650 13px/1.2 "Plus Jakarta Sans",sans-serif}
+.login-role-tabs button svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;flex:none}
+.login-role-tabs button[aria-selected=true]{color:#0a4f82;background:#fff;box-shadow:0 2px 8px rgba(26,65,90,.12)}
+.login-panel[hidden],#staffLoginPanel[hidden],#ownerLoginPanel[hidden]{display:none!important}
+#authPanel .field{display:grid;gap:8px;margin:0 0 18px}
+#authPanel .field label{margin:0;color:#243d50;font:650 13px/1.35 "Plus Jakarta Sans",sans-serif}
+#authPanel input{width:100%;height:59px;min-height:59px;padding:0 15px;border:1px solid #dce6ee;border-radius:14px;background:#fff;color:#12263a;box-shadow:none;font:500 14px "Plus Jakarta Sans",sans-serif}
+#authPanel input::placeholder{color:#91a0ad;opacity:1}
+#authPanel input:focus{border-color:#0a4f82;box-shadow:0 0 0 3px rgba(10,79,130,.11);outline:none}
+#authPanel .password-wrap{position:relative;display:flex;align-items:center}
+#authPanel .password-wrap input{padding-right:58px}
+#authPanel .password-toggle{right:9px;top:50%;transform:translateY(-50%);width:36px;min-height:36px;padding:0;background:transparent;border:0;color:#607789;font-size:0;box-shadow:none}
+#authPanel .password-toggle:before{content:"";display:block;width:19px;height:19px;margin:auto;background:currentColor;mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12Z'/%3E%3Ccircle cx='12' cy='12' r='3'/%3E%3C/svg%3E") center/contain no-repeat}
+#authPanel .password-toggle[aria-pressed=true]:before{mask-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m3 3 18 18M10.6 10.6a2 2 0 0 0 2.8 2.8'/%3E%3Cpath d='M9.9 5.2A11 11 0 0 1 12 5c6.4 0 10 7 10 7a17 17 0 0 1-3.1 3.9M6.2 6.2C3.5 8 2 12 2 12s3.6 7 10 7c1.1 0 2.1-.2 3-.5'/%3E%3C/svg%3E")}
+.login-helper{margin:0;color:#5f6f80;font:400 12px/1.55 "Plus Jakarta Sans",sans-serif}
+.login-primary{width:100%;height:62px;min-height:62px;margin-top:3px;border:0;border-radius:14px;background:#0a4f82;color:#fff;box-shadow:0 8px 18px rgba(10,79,130,.17);font:700 14px "Plus Jakarta Sans",sans-serif}
+.login-primary:hover:not(:disabled){background:#08436f;filter:none;transform:translateY(-1px)}
+.login-primary:disabled{opacity:.65}
+.login-subtabs{display:flex;align-items:center;gap:7px;flex-wrap:wrap;margin:-2px 0 20px;padding:0 0 12px;border-bottom:1px solid #dce6ee}
+.login-subtabs button{min-height:36px;padding:8px 11px;border:1px solid transparent;border-radius:9px;background:transparent;color:#738292;box-shadow:none;font:650 11px/1.25 "Plus Jakarta Sans",sans-serif;text-align:left}
+.login-subtabs button span{font-weight:500}
+.login-subtabs button[aria-selected=true]{color:#0a4f82;background:#eaf3f9;border-color:#d8e8f2}
+.auth-feedback{min-height:1.3em;margin:12px 0 0;color:#b42332;font:600 12px/1.4 "Plus Jakarta Sans",sans-serif}
+.login-footer{display:flex;align-items:center;justify-content:center;margin-top:19px;padding-top:15px;border-top:1px solid #e7eef3;color:#82909c;font:500 11px/1.4 "Plus Jakarta Sans",sans-serif}
+#authPanel .auth-card:has(#ownerLoginPanel:not([hidden])) .login-subtabs{margin-bottom:22px}
+@media(max-width:420px){.login-stage{padding:20px 14px 26px}#authPanel .auth-card{padding:24px 20px;border-radius:24px}.login-header{padding:0 16px}.login-subtabs{gap:4px}.login-subtabs button{padding:8px 9px;font-size:10px}.login-subtabs button span{display:block;margin-top:2px}}
+@media(max-height:700px){.login-stage{align-items:flex-start;padding-top:18px;padding-bottom:18px}#authPanel .auth-card{padding-top:22px;padding-bottom:22px}.login-role-tabs{margin-bottom:17px}#authPanel .field{margin-bottom:13px}.login-footer{margin-top:13px;padding-top:11px}}
+@media(prefers-reduced-motion:reduce){#authPanel *{transition:none!important}}
+</style>
 </head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
@@ -617,53 +661,84 @@ input,select,textarea{min-width:0}
 
 
 <div id="authPanel">
-  <div class="auth-top"><a class="brand" href="/admin"><svg class="ico" aria-hidden="true"><use href="#i-drop"/></svg><span>Mauriskade Management</span></a></div>
-  <div class="auth-card">
-    
-    <h1>Sign in to your workspace</h1>
-    <div class="auth-mode-switch" role="group" aria-label="Choose sign-in type">
-      <button type="button" class="auth-mode-button active" data-auth-mode="owner" aria-pressed="true">
-        <span class="auth-mode-icon" aria-hidden="true">A</span>
-        <span><strong>Admin</strong><small>Property owner access</small></span>
-      </button>
-      <button type="button" class="auth-mode-button" data-auth-mode="staff" aria-pressed="false">
-        <span class="auth-mode-icon" aria-hidden="true">S</span>
-        <span><strong>Staff</strong><small>Team member access</small></span>
-      </button>
-    </div>
-    
-    <div class="auth-methods">
-      <section class="auth-section" aria-labelledby="ownerSignInTitle">
-        <h2 id="ownerSignInTitle">Owner sign in</h2>
-        <div class="field">
-          <label for="adminKey">Owner access key</label>
-          <div class="password-wrap">
-            <input id="adminKey" type="password" autocomplete="current-password" placeholder="Enter owner access key" aria-describedby="ownerSignInHint">
-            <button class="password-toggle" type="button" data-password-target="adminKey" aria-label="Show owner access key" aria-pressed="false">Show</button>
+  <header class="login-header">
+    <a class="login-brand" href="/" aria-label="Mauriskade home">
+      <span class="login-brand-mark" aria-hidden="true">
+        <svg viewBox="0 0 40 40" role="img"><path d="M5 18.5 20 6l15 12.5v15H23v-9h-6v9H5z" fill="none" stroke="#fff" stroke-width="2.5" stroke-linejoin="round"/><path d="M12 16.5 20 10l8 6.5" fill="none" stroke="#9bd8f4" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M14 20v-3l6-5 6 5v3" fill="none" stroke="#9bd8f4" stroke-width="1.8" stroke-linecap="round"/></svg>
+      </span>
+      <span>Mauriskade</span>
+    </a>
+  </header>
+  <main class="login-stage">
+    <section class="auth-card" aria-labelledby="loginTitle">
+      <p class="login-eyebrow">Mauriskade Apartments</p>
+      <h1 id="loginTitle">Sign in to your account</h1>
+
+      <div class="login-role-tabs" role="tablist" aria-label="Choose account type">
+        <button type="button" role="tab" id="tenantTab" aria-selected="true" aria-controls="tenantLoginPanel" data-role-tab="tenant">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16 20v-1.5a4 4 0 0 0-4-4H7a4 4 0 0 0-4 4V20M9.5 10.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7ZM16 11l2 2 4-4"/></svg>
+          <span>Tenant</span>
+        </button>
+        <button type="button" role="tab" id="staffOwnerTab" aria-selected="false" aria-controls="staffOwnerLoginPanel" data-role-tab="staff-owner">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 22s8-4 8-11V5l-8-3-8 3v6c0 7 8 11 8 11Z"/><path d="m9 12 2 2 4-4"/></svg>
+          <span>Staff &amp; Owner</span>
+        </button>
+      </div>
+
+      <section id="tenantLoginPanel" class="login-panel" role="tabpanel" aria-labelledby="tenantTab">
+        <form id="tenantLoginForm" novalidate>
+          <div class="field">
+            <label for="tenantLoginUser">Meter number or Rent account username</label>
+            <input id="tenantLoginUser" autocomplete="username" autocapitalize="none" spellcheck="false" placeholder="e.g. 24010012345 or RENT-A01">
+            <p class="login-helper">Works for both Hydro water-metered units and rent-only tenancies.</p>
           </div>
-          <p class="auth-hint" id="ownerSignInHint">Enter the administrator access key configured for this property.</p>
-        </div>
-        <button id="connect" type="button">Sign in</button>
-      </section>
-      <section class="auth-section staff-section" aria-labelledby="staffSignInTitle">
-        <h2 id="staffSignInTitle">Staff sign in</h2>
-        
-        <div class="field">
-          <label for="staffUsername">Username</label>
-          <input id="staffUsername" autocomplete="username" placeholder="Your staff username">
-        </div>
-        <div class="field">
-          <label for="staffPassword">Password</label>
-          <div class="password-wrap">
-            <input id="staffPassword" type="password" autocomplete="current-password" placeholder="Your password">
-            <button class="password-toggle" type="button" data-password-target="staffPassword" aria-label="Show staff password" aria-pressed="false">Show</button>
+          <div class="field">
+            <label for="tenantLoginPassword">Password</label>
+            <div class="password-wrap">
+              <input id="tenantLoginPassword" type="password" autocomplete="current-password" placeholder="Enter your password">
+              <button class="password-toggle" type="button" data-password-target="tenantLoginPassword" aria-label="Show password" aria-pressed="false">Show</button>
+            </div>
           </div>
-        </div>
-        <button class="secondary" id="staffConnect" type="button">Sign in</button>
+          <button class="login-primary" id="tenantLoginButton" type="submit">Sign in as Tenant</button>
+        </form>
       </section>
-    </div>
-    <p id="authFeedback" class="auth-feedback" role="alert" aria-live="polite"></p>
-  </div>
+
+      <section id="staffOwnerLoginPanel" class="login-panel" role="tabpanel" aria-labelledby="staffOwnerTab" hidden>
+        <div class="login-subtabs" role="tablist" aria-label="Management sign-in method">
+          <button type="button" role="tab" id="staffSubTab" aria-selected="true" aria-controls="staffLoginPanel" data-management-tab="staff">Staff Login <span>(Manager / Finance / Caretaker)</span></button>
+          <button type="button" role="tab" id="ownerSubTab" aria-selected="false" aria-controls="ownerLoginPanel" data-management-tab="owner">Owner Access Key</button>
+        </div>
+        <section id="staffLoginPanel" role="tabpanel" aria-labelledby="staffSubTab">
+          <div class="field">
+            <label for="staffUsername">Staff Username</label>
+            <input id="staffUsername" autocomplete="username" autocapitalize="none" spellcheck="false" placeholder="e.g. grace.finance">
+          </div>
+          <div class="field">
+            <label for="staffPassword">Staff Password</label>
+            <div class="password-wrap">
+              <input id="staffPassword" type="password" autocomplete="current-password" placeholder="Enter staff password">
+              <button class="password-toggle" type="button" data-password-target="staffPassword" aria-label="Show staff password" aria-pressed="false">Show</button>
+            </div>
+          </div>
+          <button class="login-primary" id="staffConnect" type="button">Sign in to Management</button>
+        </section>
+        <section id="ownerLoginPanel" role="tabpanel" aria-labelledby="ownerSubTab" hidden>
+          <div class="field">
+            <label for="adminKey">Property Owner Key</label>
+            <div class="password-wrap">
+              <input id="adminKey" type="password" autocomplete="current-password" placeholder="Enter property owner key" aria-describedby="ownerSignInHint">
+              <button class="password-toggle owner-key-toggle" type="button" data-password-target="adminKey" aria-label="Show property owner key" aria-pressed="false">Show</button>
+            </div>
+            <p class="login-helper" id="ownerSignInHint">Verified against Mauriskade server permissions. Never stored in browser storage.</p>
+          </div>
+          <button class="login-primary" id="connect" type="button">Sign in to Management</button>
+        </section>
+      </section>
+
+      <p id="authFeedback" class="auth-feedback" role="alert" aria-live="polite"></p>
+      <footer class="login-footer"><span>Connected to api.mauriskade.co.ke</span></footer>
+    </section>
+  </main>
 </div>
 
 <div class="shell hidden" id="app">
@@ -1007,7 +1082,15 @@ $('#agreementSave').addEventListener('click',async()=>{const leaseId=$('#agreeme
 $('#agreementIssue').addEventListener('click',async()=>{if(!agreementDraftId||agreementDraftLeaseId!==$('#agreementLease').value)return $('#agreementMsg').textContent='Upload an agreement for the selected tenancy before publishing.';if(!confirm('Publish this uploaded agreement to the selected customer?'))return;try{await post('/api/admin/rent/agreements/'+agreementDraftId+'/issue');$('#agreementMsg').textContent='Agreement published to the customer portal.';agreementDraftId='';agreementDraftLeaseId='';$('#agreementIssue').disabled=true;await loadAgreement();}catch(x){$('#agreementMsg').textContent=x.message}});
 $('#agreementFile').addEventListener('change',()=>{const f=$('#agreementFile').files[0];$('#agreementFilePreview').hidden=!f;$('#agreementFileName').textContent=f?f.name:'Choose a signed agreement';if(f)$('#agreementFilePreview').textContent=f.name+' · '+Math.ceil(f.size/1024)+' KB';});
 
-$('#connect').addEventListener('click',connect);$('#staffConnect').addEventListener('click',connectStaff);$('#adminKey').addEventListener('keydown',e=>{if(e.key==='Enter')connect()});$('#staffPassword').addEventListener('keydown',e=>{if(e.key==='Enter')connectStaff()});
+$('#connect').addEventListener('click',connect);$('#staffConnect').addEventListener('click',connectStaff);
+$('#adminKey').addEventListener('keydown',e=>{if(e.key==='Enter')connect()});
+$('#staffPassword').addEventListener('keydown',e=>{if(e.key==='Enter')connectStaff()});
+$('#tenantLoginForm').addEventListener('submit',connectTenant);
+document.querySelectorAll('[data-role-tab]').forEach(button=>button.addEventListener('click',()=>selectLoginRole(button.dataset.roleTab)));
+document.querySelectorAll('[data-management-tab]').forEach(button=>button.addEventListener('click',()=>selectManagementMethod(button.dataset.managementTab)));
+function selectLoginRole(role){const tenant=role==='tenant';document.querySelectorAll('[data-role-tab]').forEach(b=>{const active=b.dataset.roleTab===role;b.setAttribute('aria-selected',String(active));});$('#tenantLoginPanel').hidden=!tenant;$('#staffOwnerLoginPanel').hidden=tenant;if(!tenant)selectManagementMethod('staff');say('');}
+function selectManagementMethod(method){const staff=method==='staff';document.querySelectorAll('[data-management-tab]').forEach(b=>b.setAttribute('aria-selected',String(b.dataset.managementTab===method)));$('#staffLoginPanel').hidden=!staff;$('#ownerLoginPanel').hidden=staff;say('');}
+async function connectTenant(event){event.preventDefault();say('');const username=$('#tenantLoginUser').value.replace(/\\s/g,'');const password=$('#tenantLoginPassword').value;if(!username||!password)return say('Enter your account username and password.',true);const button=$('#tenantLoginButton');button.disabled=true;button.textContent='Signing in…';try{const r=await fetch('/api/auth/login',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({username,password})});let j={};try{j=await r.json()}catch{}if(!r.ok||!j.ok)throw new Error(j.message||'Tenant sign-in failed.');$('#tenantLoginPassword').value='';window.location.assign('/');}catch(error){say(error.message||'Unable to sign in. Please try again.',true);}finally{button.disabled=false;button.textContent='Sign in as Tenant';}}
 $('#logout').addEventListener('click',async()=>{if(staffToken)await fetch('/api/admin/staff/logout',{method:'POST',headers:{Authorization:'Bearer '+staffToken}}).catch(()=>{});key='';staffToken='';staffRole='';isStaff=false;S=null;T=null;document.querySelectorAll('.side-nav-scroll button[role="tab"]').forEach(b=>b.hidden=false);document.querySelectorAll('.rent-feature-nav button').forEach(b=>b.hidden=false);syncRentShortcuts();document.querySelectorAll('[data-rent-view]').forEach(e=>e.classList.remove('hidden'));document.querySelectorAll('[data-rent-nav-section]').forEach(e=>e.hidden=false);showApp(false);$('#meters').textContent='';$('#reviews').textContent='Disconnected.';say('Disconnected.')});
 async function loadSummary(){S=await api('/api/admin/summary');renderKpis()}
 $('#refresh').addEventListener('click',async()=>{try{await loadSummary();await Promise.all([loadOverview(),loadTenantAccounts()]);say('Dashboard refreshed.')}catch(e){say(e.message,true)}});
@@ -1293,27 +1376,7 @@ $('#monthLabel').textContent='This month: '+new Date().toLocaleDateString('en-KE
 </script>
 
 <script>
-(()=> {
- const choices=[...document.querySelectorAll('[data-auth-mode]')];
- const sections={owner:document.querySelector('.auth-section:not(.staff-section)'),staff:document.querySelector('.auth-section.staff-section')};
- if(!choices.length||!sections.owner||!sections.staff)return;
- const selectMode=mode=>{
-   choices.forEach(button=>{
-     const active=button.dataset.authMode===mode;
-     button.classList.toggle('active',active);
-     button.setAttribute('aria-pressed',String(active));
-   });
-   sections.owner.hidden=mode!=='owner';
-   sections.staff.hidden=mode!=='staff';
- };
- choices.forEach(button=>button.addEventListener('click',()=>{
-   const mode=button.dataset.authMode;
-   selectMode(mode);
-   const target=mode==='staff'?document.getElementById('staffUsername'):document.getElementById('adminKey');
-   target?.focus({preventScroll:true});
- }));
- selectMode('owner');
-})();
+/* Login tabs are initialized from their accessible default markup. */
 </script>
 </body>
 </html>
