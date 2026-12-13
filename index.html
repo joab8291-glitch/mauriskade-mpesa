@@ -808,7 +808,7 @@ table{font-variant-numeric:tabular-nums}
   <section class="card portal-extra wide" id="portal-payments" hidden><div class="card-head"><h2>Payments &amp; receipts</h2></div><div class="card-body">
     
     <section id="portalWaterHistoryWrap"><h3>Water top-ups</h3><div class="table-wrap"><table><thead><tr><th>Date</th><th>Amount</th><th>Volume</th><th>M-Pesa receipt</th><th>Token</th><th>Receipt</th></tr></thead><tbody id="portalWaterHistory"><tr><td colspan="6">Loading…</td></tr></tbody></table></div></section>
-    <section id="portalRentHistoryWrap" hidden><h3 style="margin-top:24px">Rent payments</h3><div class="table-wrap"><table><thead><tr><th>Date</th><th>Amount</th><th>Status</th><th>M-Pesa receipt</th><th>Receipt</th></tr></thead><tbody id="portalRentHistory"><tr><td colspan="5">Loading…</td></tr></tbody></table></div></section>
+    
   </div></section>
   <section class="card portal-extra wide" id="portal-agreement" hidden><div class="card-head"><h2>Tenancy agreement</h2></div><div class="card-body"><p class="notice" id="portalAgreementEmpty" hidden>No tenancy agreement has been uploaded to your account yet. Please contact the property office.</p><div class="agreement-meta" id="portalAgreementMeta"></div><div class="agreement-file-actions" id="portalAgreementFileActions" hidden><a class="btn" id="portalAgreementOpen" href="/api/me/rent/agreement/file" target="_blank" rel="noopener">View agreement</a><a class="btn secondary" id="portalAgreementDownload" href="/api/me/rent/agreement/file" download>Download copy</a></div></div></section>
 </main>
@@ -1037,7 +1037,7 @@ document.addEventListener('click',function(event){const button=event.target.clos
     document.querySelector('[data-portal-tab="overview"]').hidden=!hasWater;
     $('#portalRentQuick').hidden=!hasRent;$('#portalRentStat').hidden=!hasRent;$('#portalWaterQuick').hidden=!hasWater;
     $('#portalAgreementStat').hidden=!hasRent;
-    $('#portalWaterHistoryWrap').hidden=!hasWater;$('#portalRentHistoryWrap').hidden=!hasRent;
+    $('#portalWaterHistoryWrap').hidden=!hasWater;
     $('#portalWaterPayments').closest('.portal-stat').hidden=!hasWater;
     $('#portalOverviewWaterStat').hidden=!hasWater;
     $('#view-pay').hidden=!hasWater;$('#view-help').hidden=!hasWater;
@@ -1068,8 +1068,8 @@ document.addEventListener('click',function(event){const button=event.target.clos
     const panel=$('#view-rent');
     try {
       const j=await api('/api/me/rent');
-      if(!j.lease){panel.hidden=false;$('#rentAccountData').hidden=true;$('#rentNoAccount').hidden=false;$('#rentNoAccount').className='notice';$('#rentNoAccountText').textContent='No rent account is linked to this customer login yet. You can still view this page, but rent payments and arrears will appear once the property office links your tenancy to your account.';$('#portalRentStat').hidden=false;$('#portalRentQuick').hidden=false;$('#portalRentBalance').textContent='—';$('#portalRentFrequency').textContent='Tenancy not linked';$('#portalAgreementStat').hidden=false;$('#portalAgreementAvailability').textContent='Not issued';$('#portalRentHistoryWrap').hidden=true;$('#portalAgreementEmpty').hidden=false;$('#portalAgreementMeta').hidden=true;$('#portalAgreementFileActions').hidden=true;return;}
-      panel.hidden=false;$('#rentAccountData').hidden=false;$('#rentNoAccount').hidden=true;$('#portalRentStat').hidden=false;$('#portalRentQuick').hidden=false;$('#portalRentHistoryWrap').hidden=false;
+      if(!j.lease){panel.hidden=false;$('#rentAccountData').hidden=true;$('#rentNoAccount').hidden=false;$('#rentNoAccount').className='notice';$('#rentNoAccountText').textContent='No rent account is linked to this customer login yet. You can still view this page, but rent payments and arrears will appear once the property office links your tenancy to your account.';$('#portalRentStat').hidden=false;$('#portalRentQuick').hidden=false;$('#portalRentBalance').textContent='—';$('#portalRentFrequency').textContent='Tenancy not linked';$('#portalAgreementStat').hidden=false;$('#portalAgreementAvailability').textContent='Not issued';$('#portalAgreementEmpty').hidden=false;$('#portalAgreementMeta').hidden=true;$('#portalAgreementFileActions').hidden=true;return;}
+      panel.hidden=false;$('#rentAccountData').hidden=false;$('#rentNoAccount').hidden=true;$('#portalRentStat').hidden=false;$('#portalRentQuick').hidden=false;
       $('#rentPeriodAmount').textContent='KSh '+fmt(j.lease.rent_amount);
       $('#rentFrequencyLabel').textContent=j.lease.billing_frequency.replace('_',' ');
       $('#rentArrears').textContent='KSh '+fmt(j.arrears);
@@ -1095,7 +1095,6 @@ document.addEventListener('click',function(event){const button=event.target.clos
       $('#portalAgreementMeta').textContent=j.agreement?j.agreement.title+' · Version '+j.agreement.version+' · Issued '+dateOf(j.agreement.issued_at)+' · '+escRent(j.agreement.file_name||'Agreement file'):'';
       $('#portalAgreementOpen').href='/api/me/rent/agreement/file';
       $('#portalAgreementDownload').href='/api/me/rent/agreement/file';
-      $('#portalRentHistory').innerHTML=j.payments.map(p=>'<tr><td>'+dateOf(p.created_at)+'</td><td>KSh '+fmt(p.combined_total_amount||p.amount)+(Number(p.combined_water_amount||0)>0?'<br><small>Rent '+fmt(p.amount)+' + Water '+fmt(p.combined_water_amount)+'</small>':'')+'</td><td>'+escRent(p.status)+'</td><td>'+escRent(p.mpesa_receipt||p.external_reference||'—')+'</td><td>'+(p.receipt_id?'<a href="/api/me/rent/receipt/'+encodeURIComponent(p.receipt_id)+'">Download receipt</a>':'—')+'</td></tr>').join('')||'<tr><td colspan="5">No rent payments yet.</td></tr>';
     } catch(err){panel.hidden=false;$('#rentAccountData').hidden=true;$('#rentNoAccount').hidden=false;$('#rentNoAccount').className='notice bad';$('#rentNoAccountText').textContent='We could not load your rent account just now. Your rent details have not been changed. Please retry in a moment.';$('#portalRentStat').hidden=false;$('#portalRentQuick').hidden=false;$('#portalRentBalance').textContent='—';$('#portalRentFrequency').textContent='Rent account temporarily unavailable';$('#portalAgreementStat').hidden=false;$('#portalAgreementAvailability').textContent='Unavailable';$('#portalAgreementEmpty').hidden=false;$('#portalAgreementEmpty').textContent='Your tenancy agreement could not be loaded. Please retry the rent account or contact the property office.';$('#portalAgreementMeta').hidden=true;$('#portalAgreementFileActions').hidden=true;if(err.status===401)sessionEnded();}
   }
   $('#retryRentLoad').addEventListener('click',loadRentAccount);
