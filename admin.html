@@ -1164,15 +1164,40 @@ function setDrawerIdentity(name,role){const n=$('#drawerUserName'),r=$('#drawerR
 async function connect(){key=$('#adminKey').value.trim();staffToken='';isStaff=false;staffRole='';if(!key)return say('Enter the owner access key.',true);try{await loadSummary();showApp(true);setDrawerIdentity(isStaff?$('#staffUsername').value.trim():'Property owner',isStaff?staffRole:'Owner');$('#adminKey').value='';document.querySelectorAll('.side-nav-scroll button[role="tab"]').forEach(b=>b.hidden=false);document.querySelectorAll('[data-owner-only]').forEach(e=>e.hidden=false);syncRentShortcuts();tab('overview');loadOverview();await loadTenantAccounts();say('Connected.')}catch(e){key='';say(e.message,true)}}
 async function connectStaff(){const username=$('#staffUsername').value.trim(),password=$('#staffPassword').value;if(!username||!password)return say('Enter your staff username and password.',true);try{const r=await fetch('/api/admin/staff/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({username,password})}),j=await r.json();if(!r.ok||!j.ok)throw new Error(j.message||'Staff sign-in failed.');staffToken=j.token;staffRole=j.staff.role;isStaff=true;key='';$('#staffPassword').value='';if(j.staff.mustChangePassword){const next=prompt('Your temporary password must be changed. Enter a new password (at least 12 characters):');if(!next||next.length<12){await fetch('/api/admin/staff/logout',{method:'POST',headers:{Authorization:'Bearer '+staffToken}});staffToken='';throw new Error('A new password of at least 12 characters is required.');}const changed=await fetch('/api/admin/staff/change-password',{method:'POST',headers:{Authorization:'Bearer '+staffToken,'Content-Type':'application/json'},body:JSON.stringify({currentPassword:password,newPassword:next})});const cj=await changed.json();if(!changed.ok||!cj.ok)throw new Error(cj.message||'Could not update your password.');await fetch('/api/admin/staff/logout',{method:'POST',headers:{Authorization:'Bearer '+staffToken}});staffToken='';throw new Error('Password changed. Sign in again with your new password.');}showApp(true);setDrawerIdentity(j.staff.displayName||username,staffRole);document.querySelectorAll('.side-nav-scroll button[role="tab"]').forEach(b=>{b.hidden=b.dataset.t!=='rent';});const pages=staffRole==='caretaker'?['tenancies']:staffRole==='finance'?['tenancies','reconcile','reports','operations']:['create','tenancies','reconcile','agreements','operations','notifications'];document.querySelectorAll('.rent-feature-nav button').forEach(b=>b.hidden=!pages.includes(b.dataset.rentPage)||b.dataset.rentPage==='staff');syncRentShortcuts();document.querySelectorAll('[data-rent-view]').forEach(e=>{const view=e.dataset.rentView;const allowed=staffRole==='caretaker'?view==='tenancies':staffRole==='finance'?['tenancies','reconcile','reports','operations'].includes(view):staffRole==='manager'?['create','tenancies','reconcile','agreements','operations','notifications'].includes(view):true;e.classList.toggle('hidden',!allowed);});document.querySelectorAll('[data-rent-nav-section]').forEach(section=>{const kind=section.dataset.rentNavSection;section.hidden=staffRole==='caretaker'?kind!=='tenancy':staffRole==='finance'?kind==='operations':false;});syncRentShortcuts();if(staffRole==='finance'){document.querySelectorAll('#rent-operations [data-ops-section="property"],#rent-operations [data-ops-section="daily"]').forEach(e=>e.hidden=true);document.querySelectorAll('#rent-operations [data-ops-section="finance"]').forEach(e=>e.hidden=false);document.querySelectorAll('#rent-operations [data-owner-only],#rent-operations #openSmsTestSend').forEach(e=>e.hidden=true);document.querySelectorAll('#rent-notifications').forEach(e=>e.classList.add('hidden'));}if(staffRole==='manager'){['opsDepositSave','opsBankImport','opsRefundRefresh'].forEach(id=>{const el=$('#'+id);if(el){const panel=el.closest('.panel');if(panel)panel.hidden=true;}});const bankLines=$('#opsBankLineRows');if(bankLines&&bankLines.closest('.panel'))bankLines.closest('.panel').hidden=true;const paymentChoice=$('#opsApprovalPayment');if(paymentChoice&&paymentChoice.closest('label'))paymentChoice.closest('label').hidden=true;const reversalOption=$('#opsApprovalType option[value="payment_reversal"]');if(reversalOption)reversalOption.remove();}document.querySelectorAll('[data-owner-only]').forEach(e=>e.hidden=true);['openSmsTestSend','notificationTemplateApprove','termsSave'].forEach(id=>{const el=$('#'+id);if(el)el.hidden=true;});tab('rent');say('Signed in as '+j.staff.displayName+' ('+staffRole+').');}catch(e){if(staffToken)await fetch('/api/admin/staff/logout',{method:'POST',headers:{Authorization:'Bearer '+staffToken}}).catch(()=>{});staffToken='';say(e.message,true)}}
 
-async function openTenantRecord(leaseId,tab='overview'){
- const modal=$('#tenant-record-modal'),body=$('#tenantRecordBody');modal.hidden=false;document.body.style.overflow='hidden';body.innerHTML='<p class="muted">Loading complete tenant file…</p>';
+let tenantRecordRequest=0;
+async function openTenantRecord(leaseId,tab='overview',trigger=null){
+ const modal=$('#tenant-record-modal'),body=$('#tenantRecordBody');
+ if(!leaseId){say('This tenancy is missing its record ID. Refresh the tenancy list and try again.',true);return;}
+ const requestId=++tenantRecordRequest;
+ const button=trigger||document.querySelector('[data-tenant-record="'+CSS.escape(String(leaseId))+'"]');
+ if(button){button.disabled=true;button.setAttribute('aria-busy','true');}
+ modal.__tenantData=null;modal.dataset.leaseId=String(leaseId);modal.dataset.tab=tab;
+ modal.hidden=false;document.body.style.overflow='hidden';
+ body.innerHTML='<p class="muted" role="status">Loading complete tenant file…</p>';
+ $('#tenantRecordTitle').textContent='Loading tenant records…';
+ $('#tenantRecordSubtitle').textContent='';
+ $('#tenantRecordSummary').innerHTML='';
  try{
-  const data=await api('/api/admin/rent/leases/'+encodeURIComponent(leaseId)+'/records');const l=data.lease;
-  $('#tenantRecordTitle').textContent=l.tenant_name||'Tenant profile';$('#tenantRecordSubtitle').textContent=[l.unit_label,l.rent_account_ref,l.phone||l.tenant_phone].filter(Boolean).join(' · ');
-  $('#tenantRecordSummary').innerHTML=[['Rent charged','KSh '+fmt(data.summary.rent_charged)],['Rent collected','KSh '+fmt(data.summary.rent_collected)],['Outstanding','KSh '+fmt(data.summary.rent_outstanding)],['Deposit balance','KSh '+fmt(data.summary.deposit_balance)]].map(x=>'<div class="tenant-record-stat"><span>'+esc(x[0])+'</span><strong>'+esc(x[1])+'</strong></div>').join('');
-  modal.dataset.leaseId=leaseId;modal.dataset.tab=tab;renderTenantRecordTab(data,tab);
-  modal.__tenantData=data;
- }catch(e){body.innerHTML='<div class="tenant-record-empty">'+esc(e.message||'Unable to load tenant records.')+'</div>';}
+  const data=await api('/api/admin/rent/leases/'+encodeURIComponent(leaseId)+'/records');
+  if(requestId!==tenantRecordRequest)return;
+  if(!data||!data.lease)throw new Error('The server returned an incomplete tenant record. Please refresh and try again.');
+  data.charges=Array.isArray(data.charges)?data.charges:[];
+  data.payments=Array.isArray(data.payments)?data.payments:[];
+  data.water=Array.isArray(data.water)?data.water:[];
+  data.agreements=Array.isArray(data.agreements)?data.agreements:[];
+  data.summary=data.summary&&typeof data.summary==='object'?data.summary:{};
+  const l=data.lease;
+  $('#tenantRecordTitle').textContent=l.tenant_name||'Tenant profile';
+  $('#tenantRecordSubtitle').textContent=[l.unit_label,l.rent_account_ref,l.phone||l.tenant_phone].filter(Boolean).join(' · ');
+  $('#tenantRecordSummary').innerHTML=[['Rent charged','KSh '+fmt(data.summary.rent_charged||0)],['Rent collected','KSh '+fmt(data.summary.rent_collected||0)],['Outstanding','KSh '+fmt(data.summary.rent_outstanding||0)],['Deposit balance','KSh '+fmt(data.summary.deposit_balance||0)]].map(x=>'<div class="tenant-record-stat"><span>'+esc(x[0])+'</span><strong>'+esc(x[1])+'</strong></div>').join('');
+  modal.__tenantData=data;renderTenantRecordTab(data,tab);
+ }catch(e){
+  if(requestId!==tenantRecordRequest)return;
+  body.innerHTML='<div class="tenant-record-empty"><strong>Could not load this tenant’s records.</strong><p>'+esc(e.message||'Rental service error. Please try again.')+'</p><button type="button" class="secondary" data-tenant-record-retry="'+esc(leaseId)+'">Retry loading records</button></div>';
+  say(e.message||'Unable to load tenant records.',true);
+ }finally{
+  if(button){button.disabled=false;button.removeAttribute('aria-busy');}
+ }
 }
 function renderTenantRecordTab(data,tab){
  const body=$('#tenantRecordBody'),l=data.lease,fmtDate=v=>v?new Date(v).toLocaleString():'—',money=v=>'KSh '+fmt(v),table=(headers,rows,empty)=>rows.length?'<div class="table-wrap"><table><thead><tr>'+headers.map(x=>'<th>'+x+'</th>').join('')+'</tr></thead><tbody>'+rows.join('')+'</tbody></table></div>':'<div class="tenant-record-empty">'+empty+'</div>';
@@ -1189,8 +1214,9 @@ function renderTenantRecordTab(data,tab){
   body.innerHTML='<div class="tenant-record-actions"><button type="button" class="secondary" data-open-agreement-manager="'+esc(l.id)+'">Manage / upload agreement</button></div>'+ (data.agreements.length?data.agreements.map(g=>'<article class="tenant-record-agreement"><h3>'+esc(g.title||'Tenancy agreement')+' · Version '+esc(g.version)+'</h3><p class="muted small">'+esc(g.status)+' · Issued '+esc(fmtDate(g.issued_at||g.created_at))+' · '+esc(g.file_name||'File metadata unavailable')+'</p><button type="button" data-tenant-agreement-file="'+esc(g.id)+'">Open agreement</button></article>').join(''):'<div class="tenant-record-empty">No agreement has been uploaded for this tenancy yet.</div>');
  }
 }
-$('#rentLeaseRows').addEventListener('click',e=>{const b=e.target.closest('[data-tenant-record]');if(b)openTenantRecord(b.dataset.tenantRecord);});
+$('#rentLeaseRows').addEventListener('click',e=>{const b=e.target.closest('[data-tenant-record]');if(b){e.preventDefault();openTenantRecord(b.dataset.tenantRecord,'overview',b);}});
 $('#tenant-record-modal').addEventListener('click',async e=>{
+ const retry=e.target.closest('[data-tenant-record-retry]');if(retry){openTenantRecord(retry.dataset.tenantRecordRetry);return;}
  const tab=e.target.closest('[data-tenant-record-tab]');if(tab){const data=$('#tenant-record-modal').__tenantData;if(data)renderTenantRecordTab(data,tab.dataset.tenantRecordTab);return;}
  if(e.target.closest('[data-tenant-record-close]')){const m=$('#tenant-record-modal');m.hidden=true;document.body.style.overflow='';return;}
  const manager=e.target.closest('[data-open-agreement-manager]');if(manager){$('#agreementLease').value=manager.dataset.openAgreementManager;$('#tenant-record-modal').hidden=true;document.body.style.overflow='';rentPage('agreements');await loadAgreement();return;}
