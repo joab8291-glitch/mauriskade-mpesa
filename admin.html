@@ -1169,7 +1169,7 @@ async function openTenantRecord(leaseId,tab='overview',trigger=null){
  const modal=$('#tenant-record-modal'),body=$('#tenantRecordBody');
  if(!leaseId){say('This tenancy is missing its record ID. Refresh the tenancy list and try again.',true);return;}
  const requestId=++tenantRecordRequest;
- const button=trigger||document.querySelector('[data-tenant-record="'+CSS.escape(String(leaseId))+'"]');
+ const button=trigger||Array.from(document.querySelectorAll('[data-tenant-record]')).find(el=>el.dataset.tenantRecord===String(leaseId));
  if(button){button.disabled=true;button.setAttribute('aria-busy','true');}
  modal.__tenantData=null;modal.dataset.leaseId=String(leaseId);modal.dataset.tab=tab;
  modal.hidden=false;document.body.style.overflow='hidden';
