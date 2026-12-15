@@ -800,187 +800,71 @@ body{background:var(--mk-bg);color:var(--mk-navy)}
 
 .tenant-record-modal[hidden]{display:none!important}.tenant-record-modal{position:fixed;inset:0;z-index:10050;display:grid;place-items:center;padding:20px}.tenant-record-backdrop{position:absolute;inset:0;background:rgba(8,28,45,.58);backdrop-filter:blur(4px)}.tenant-record-dialog{position:relative;z-index:1;width:min(1080px,100%);max-height:min(92vh,980px);overflow:auto;border:1px solid #dce6ee;border-radius:22px;background:#f7fafc;box-shadow:0 24px 80px rgba(4,27,46,.28);padding:24px}.tenant-record-header{display:flex;justify-content:space-between;align-items:flex-start;gap:14px;margin-bottom:18px}.tenant-record-header h2{margin:2px 0 4px;color:#12263a;font-size:1.55rem}.tenant-record-summary{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin-bottom:18px}.tenant-record-stat{background:#fff;border:1px solid #dce6ee;border-radius:14px;padding:14px;min-width:0}.tenant-record-stat span{display:block;color:#65798a;font-size:.75rem;font-weight:700}.tenant-record-stat strong{display:block;margin-top:5px;color:#12263a;font-size:1.18rem;overflow-wrap:anywhere}.tenant-record-tabs{display:flex;gap:7px;overflow-x:auto;padding:4px 0 12px;border-bottom:1px solid #dce6ee}.tenant-record-tabs button{white-space:nowrap;border:1px solid #dce6ee;border-radius:10px;padding:9px 13px;background:#fff;color:#37536a;font-weight:700}.tenant-record-tabs button.active{background:#0a4f82;border-color:#0a4f82;color:#fff}.tenant-record-body{padding-top:16px}.tenant-record-body .table-wrap{margin-top:10px}.tenant-record-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.tenant-record-field{padding:12px;background:#fff;border:1px solid #dce6ee;border-radius:12px;min-width:0}.tenant-record-field small{display:block;color:#718395}.tenant-record-field b{display:block;margin-top:4px;overflow-wrap:anywhere}.tenant-record-actions{display:flex;gap:8px;flex-wrap:wrap;margin:0 0 14px}.tenant-record-agreement{padding:18px;border:1px solid #dce6ee;border-radius:14px;background:#fff}.tenant-record-agreement h3{margin:0 0 6px}.tenant-record-empty{padding:24px;text-align:center;color:#6b7d8d;background:#fff;border:1px dashed #cbd9e3;border-radius:14px}.tenant-record-modal table{min-width:680px}.tenant-record-modal th{background:#edf4f8;color:#38556c}.tenant-record-modal td,.tenant-record-modal th{padding:10px 12px;font-size:.82rem}@media(max-width:700px){.tenant-record-modal{padding:0;place-items:end center}.tenant-record-dialog{width:100%;max-height:94dvh;border-radius:20px 20px 0 0;padding:17px 14px}.tenant-record-summary{grid-template-columns:repeat(2,minmax(0,1fr))}.tenant-record-grid{grid-template-columns:1fr}.tenant-record-header h2{font-size:1.25rem}}
 
-/* Mobile drawer hardening: prevent legacy horizontal sidebar scrolling from shifting navigation off-canvas. */
-@media(max-width:980px){
-  #adminDrawer.side{box-sizing:border-box;width:min(85vw,390px);max-width:390px;min-width:0;}
-  #adminDrawer .side-nav-scroll{box-sizing:border-box;width:100%;max-width:100%;min-width:0;margin:0;overflow-x:hidden!important;overflow-y:auto!important;direction:ltr!important;}
-  #adminDrawer .side-group,
-  #adminDrawer .drawer-group,
-  #adminDrawer .drawer-overview-group,
-  #adminDrawer .drawer-group-items,
-  #adminDrawer .drawer-group-toggle,
-  #adminDrawer .side-nav-list,
-  #adminDrawer #tabs,
-  #adminDrawer #rentShortcuts{box-sizing:border-box;min-width:0;max-width:100%;}
-  #adminDrawer .drawer-group-toggle,
-  #adminDrawer .side-nav-list button,
-  #adminDrawer #tabs button,
-  #adminDrawer #rentShortcuts button{max-width:100%;}
-}
-
-/* Mobile drawer isolation: override legacy horizontal .side navigation rules at every nested level. */
-@media(max-width:980px){
-  #adminDrawer.side{
-    box-sizing:border-box!important;
-    display:flex!important;
-    flex-direction:column!important;
-    align-items:stretch!important;
-    justify-content:flex-start!important;
-    direction:ltr!important;
-    overflow:hidden!important;
-  }
-  #adminDrawer .side-nav-scroll{
-    position:relative!important;
-    inset:auto!important;
-    display:flex!important;
-    flex:1 1 auto!important;
-    flex-direction:column!important;
-    align-items:stretch!important;
-    justify-content:flex-start!important;
-    grid-column:auto!important;
-    grid-row:auto!important;
-    justify-self:stretch!important;
-    align-self:stretch!important;
-    box-sizing:border-box!important;
-    width:100%!important;
-    min-width:0!important;
-    max-width:100%!important;
-    margin:0!important;
-    padding:14px 12px 18px!important;
-    transform:none!important;
-    overflow-x:hidden!important;
-    overflow-y:auto!important;
-    overscroll-behavior-x:none!important;
-  }
-  #adminDrawer .side-nav-scroll>.side-group,
-  #adminDrawer .drawer-group,
-  #adminDrawer .drawer-overview-group,
-  #adminDrawer .drawer-group-items,
-  #adminDrawer .drawer-group-items>*,
-  #adminDrawer .rent-nav-section,
-  #adminDrawer .side-rent-group,
-  #adminDrawer .side-rent-group .side-nav-list{
-    box-sizing:border-box!important;
-    display:block!important;
-    position:relative!important;
-    float:none!important;
-    inset:auto!important;
-    grid-column:auto!important;
-    grid-row:auto!important;
-    flex:0 0 auto!important;
-    align-self:stretch!important;
-    justify-self:stretch!important;
-    width:100%!important;
-    min-width:0!important;
-    max-width:100%!important;
-    margin-inline:0!important;
-    transform:none!important;
-  }
-  #adminDrawer .side-nav-scroll>.side-group{margin:0 0 7px!important;}
-  #adminDrawer .drawer-group-items{padding:5px 0 8px!important;overflow-x:hidden!important;}
-  #adminDrawer .drawer-group-items[hidden],
-  #adminDrawer .rent-nav-section[hidden],
-  #adminDrawer .drawer-group[hidden]{display:none!important;}
-  #adminDrawer #tabs,
-  #adminDrawer .side-nav-list,
-  #adminDrawer #rentShortcuts{
-    display:grid!important;
-    position:static!important;
-    float:none!important;
-    grid-template-columns:minmax(0,1fr)!important;
-    align-items:stretch!important;
-    justify-items:stretch!important;
-    box-sizing:border-box!important;
-    width:100%!important;
-    min-width:0!important;
-    max-width:100%!important;
-    margin:0!important;
-    padding:0!important;
-    overflow:visible!important;
-    transform:none!important;
-  }
-  #adminDrawer .drawer-group-toggle,
-  #adminDrawer .side-nav-list button,
-  #adminDrawer #tabs button,
-  #adminDrawer #rentShortcuts button{
-    position:relative!important;
-    float:none!important;
-    inset:auto!important;
-    box-sizing:border-box!important;
-    display:flex!important;
-    align-items:center!important;
-    justify-content:flex-start!important;
-    width:100%!important;
-    min-width:0!important;
-    max-width:100%!important;
-    margin:0!important;
-    transform:none!important;
-    white-space:normal!important;
-    text-align:left!important;
-  }
-  #adminDrawer .drawer-group-toggle{justify-content:space-between!important;}
-  #adminDrawer .drawer-group-title,
-  #adminDrawer .side-nav-list button span,
-  #adminDrawer #tabs button span,
-  #adminDrawer #rentShortcuts button span{
-    min-width:0!important;
-    max-width:100%!important;
-    overflow-wrap:anywhere;
-  }
-  #adminDrawer .side-nav-list button .ico,
-  #adminDrawer #tabs button .ico,
-  #adminDrawer #rentShortcuts button .ico{flex:0 0 19px!important;}
-}
-
-
-/* iOS-safe accordion layout: avoid CSS Grid sizing/overflow in nested drawer menus.
-   Safari and iOS Chrome both use WebKit; keep every submenu in normal document flow. */
-@media screen and (max-width: 980px) {
+/* Single source of truth for the mobile navigation drawer.
+   Keep this isolated from the legacy desktop .side / #tabs layout above. */
+@media (max-width: 980px) {
   #adminDrawer.side {
-    display: -webkit-box !important;
-    display: -webkit-flex !important;
+    box-sizing: border-box !important;
+    position: fixed !important;
+    inset: 0 auto 0 0 !important;
+    z-index: 100 !important;
     display: flex !important;
-    -webkit-box-orient: vertical !important;
-    -webkit-box-direction: normal !important;
-    -webkit-flex-direction: column !important;
     flex-direction: column !important;
+    align-items: stretch !important;
+    justify-content: flex-start !important;
     width: min(86vw, 360px) !important;
     max-width: 360px !important;
     min-width: 0 !important;
     height: 100vh !important;
     height: 100dvh !important;
+    min-height: 0 !important;
+    padding: 0 !important;
     overflow: hidden !important;
-    -webkit-transform: translateX(-105%);
+    direction: ltr !important;
+    transform: translate3d(-105%, 0, 0);
+    -webkit-transform: translate3d(-105%, 0, 0);
+    visibility: hidden;
+    background: #fff;
+    transition: transform .24s ease, visibility .24s ease;
   }
   #adminDrawer.side.drawer-open {
-    -webkit-transform: translateX(0);
-    transform: translateX(0);
+    transform: translate3d(0, 0, 0);
+    -webkit-transform: translate3d(0, 0, 0);
+    visibility: visible;
+  }
+  #adminDrawer .drawer-head,
+  #adminDrawer .side-foot {
+    flex: 0 0 auto !important;
+    width: 100% !important;
+    min-width: 0 !important;
+    box-sizing: border-box !important;
   }
   #adminDrawer .side-nav-scroll {
+    position: static !important;
     display: block !important;
-    -webkit-box-flex: 1 !important;
-    -webkit-flex: 1 1 auto !important;
-    flex: 1 1 auto !important;
+    flex: 1 1 0 !important;
     width: 100% !important;
     min-width: 0 !important;
     max-width: 100% !important;
-    height: auto !important;
     min-height: 0 !important;
+    max-height: none !important;
+    margin: 0 !important;
+    padding: 14px 12px 18px !important;
+    box-sizing: border-box !important;
     overflow-x: hidden !important;
     overflow-y: auto !important;
     -webkit-overflow-scrolling: touch;
+    overscroll-behavior: contain;
     touch-action: pan-y;
-    overscroll-behavior-y: contain;
+    direction: ltr !important;
   }
-  #adminDrawer .side-nav-scroll > .side-group,
-  #adminDrawer .drawer-group,
-  #adminDrawer .drawer-overview-group,
+  #adminDrawer .side-nav-scroll > *,
+  #adminDrawer details.drawer-group,
   #adminDrawer .drawer-group-items,
   #adminDrawer .drawer-group-items > *,
   #adminDrawer .rent-nav-section,
   #adminDrawer .side-rent-group,
   #adminDrawer .side-rent-group .side-nav-list {
-    display: block !important;
     position: static !important;
     float: none !important;
     box-sizing: border-box !important;
@@ -989,63 +873,82 @@ body{background:var(--mk-bg);color:var(--mk-navy)}
     max-width: 100% !important;
     margin-left: 0 !important;
     margin-right: 0 !important;
-    -webkit-transform: none !important;
     transform: none !important;
+    -webkit-transform: none !important;
   }
-  #adminDrawer .drawer-group-items {
-    padding: 5px 0 8px 0 !important;
-    overflow: visible !important;
+  #adminDrawer .side-nav-scroll > .side-group,
+  #adminDrawer details.drawer-group {
+    display: block !important;
+    margin-bottom: 8px !important;
   }
-  #adminDrawer .drawer-group-items[hidden],
-  #adminDrawer .drawer-group[hidden],
-  #adminDrawer .rent-nav-section[hidden] {
+  #adminDrawer details.drawer-group > summary.drawer-group-toggle {
+    display: flex !important;
+    align-items: center !important;
+    justify-content: space-between !important;
+    width: 100% !important;
+    min-width: 0 !important;
+    max-width: 100% !important;
+    min-height: 52px !important;
+    box-sizing: border-box !important;
+    cursor: pointer !important;
+    list-style: none !important;
+    touch-action: manipulation;
+    -webkit-tap-highlight-color: transparent;
+  }
+  #adminDrawer details.drawer-group > summary::-webkit-details-marker {
     display: none !important;
+  }
+  #adminDrawer details.drawer-group:not([open]) > .drawer-group-items {
+    display: none !important;
+  }
+  #adminDrawer details.drawer-group[open] > .drawer-group-items {
+    display: block !important;
+    width: 100% !important;
+    min-width: 0 !important;
+    max-width: 100% !important;
+    padding: 5px 0 8px 8px !important;
+    box-sizing: border-box !important;
+    overflow-x: hidden !important;
   }
   #adminDrawer #tabs,
   #adminDrawer .side-nav-list,
   #adminDrawer #rentShortcuts {
-    display: block !important;
+    display: flex !important;
+    flex-direction: column !important;
+    align-items: stretch !important;
+    justify-content: flex-start !important;
+    gap: 4px !important;
     position: static !important;
     float: none !important;
-    box-sizing: border-box !important;
     width: 100% !important;
     min-width: 0 !important;
     max-width: 100% !important;
     margin: 0 !important;
     padding: 0 !important;
     overflow: visible !important;
-    -webkit-transform: none !important;
     transform: none !important;
+    -webkit-transform: none !important;
   }
-  #adminDrawer .drawer-group-toggle,
   #adminDrawer #tabs button,
   #adminDrawer .side-nav-list button,
   #adminDrawer #rentShortcuts button {
-    display: -webkit-box !important;
-    display: -webkit-flex !important;
     display: flex !important;
-    -webkit-box-align: center !important;
-    -webkit-align-items: center !important;
     align-items: center !important;
-    -webkit-box-sizing: border-box !important;
-    box-sizing: border-box !important;
+    justify-content: flex-start !important;
     position: relative !important;
     float: none !important;
-    left: auto !important;
-    right: auto !important;
+    inset: auto !important;
+    box-sizing: border-box !important;
     width: 100% !important;
     min-width: 0 !important;
     max-width: 100% !important;
+    min-height: 46px !important;
     margin: 0 !important;
-    -webkit-transform: none !important;
-    transform: none !important;
+    padding: 10px 12px !important;
     white-space: normal !important;
     text-align: left !important;
-  }
-  #adminDrawer .drawer-group-toggle {
-    -webkit-box-pack: justify !important;
-    -webkit-justify-content: space-between !important;
-    justify-content: space-between !important;
+    transform: none !important;
+    -webkit-transform: none !important;
   }
   #adminDrawer .drawer-group-title,
   #adminDrawer #tabs button span,
@@ -1054,19 +957,17 @@ body{background:var(--mk-bg);color:var(--mk-navy)}
     min-width: 0 !important;
     max-width: 100% !important;
     overflow-wrap: anywhere;
-    word-break: normal;
+  }
+  #adminDrawer .drawer-group[hidden],
+  #adminDrawer .drawer-group-items[hidden],
+  #adminDrawer .side-nav-list button[hidden],
+  #adminDrawer #rentShortcuts button[hidden],
+  #adminDrawer .rent-nav-section[hidden] {
+    display: none !important;
   }
 }
-
-
-/* Native HTML disclosure navigation: browser-managed accordion for iOS Safari and Chrome. */
-@media(max-width:980px){
- #adminDrawer details.drawer-group{display:block!important;width:100%!important;min-width:0!important;max-width:100%!important;margin:0 0 8px!important;padding:0!important;overflow:visible!important;}
- #adminDrawer details.drawer-group>summary.drawer-group-toggle{display:flex!important;list-style:none!important;cursor:pointer!important;touch-action:manipulation;-webkit-tap-highlight-color:transparent;}
- #adminDrawer details.drawer-group>summary::-webkit-details-marker{display:none!important;}
- #adminDrawer details.drawer-group>.drawer-group-items{display:block!important;width:100%!important;min-width:0!important;max-width:100%!important;box-sizing:border-box!important;}
- #adminDrawer details.drawer-group:not([open])>.drawer-group-items{display:none!important;}
- #adminDrawer details.drawer-group[open]>.drawer-group-items{display:block!important;}
+@media (prefers-reduced-motion: reduce) {
+  #adminDrawer.side { transition: none !important; }
 }
 </style>
 </head>
@@ -1838,16 +1739,16 @@ $('#monthLabel').textContent='This month: '+new Date().toLocaleDateString('en-KE
  const app=document.getElementById('app'),drawer=document.getElementById('adminDrawer'),toggle=document.getElementById('drawerToggle'),close=document.getElementById('drawerClose'),backdrop=document.getElementById('drawerBackdrop'),scroll=document.getElementById('sideNavScroll');
  if(!app||!drawer||!toggle||!scroll)return;
  const groups=[...drawer.querySelectorAll('details[data-drawer-group]')];
- function resetDrawerScroll(){[drawer,scroll,...drawer.querySelectorAll('.drawer-group-items,#tabs,.side-nav-list,#rentShortcuts')].forEach(node=>{if(node){node.scrollLeft=0;}});}
- function setGroup(name){groups.forEach(g=>{g.open=!!name&&g.dataset.drawerGroup===name;g.classList.toggle('is-open',g.open);});requestAnimationFrame(resetDrawerScroll);}
+ function resetDrawerScroll(){scroll.scrollLeft=0;drawer.scrollLeft=0;}
+ function setGroup(name){groups.forEach(g=>{g.open=!!name&&g.dataset.drawerGroup===name;g.classList.toggle('is-open',g.open);});}
  groups.forEach(g=>g.addEventListener('toggle',()=>{if(g.open){groups.forEach(other=>{if(other!==g)other.open=false;});}g.classList.toggle('is-open',g.open);}));
  function setOpen(open){if(open){resetDrawerScroll();scroll.scrollTop=0;}drawer.classList.toggle('drawer-open',open);app.classList.toggle('drawer-visible',open);drawer.setAttribute('aria-hidden',String(!open));toggle.setAttribute('aria-expanded',String(open));toggle.setAttribute('aria-label',open?'Close navigation menu':'Open navigation menu');document.body.style.overflow=open?'hidden':'';if(open)close?.focus({preventScroll:true});else toggle.focus({preventScroll:true});}
  window.mauriskadeSetDrawerOpen=setOpen;window.mauriskadeSetDrawerGroup=setGroup;
  toggle.addEventListener('click',()=>setOpen(!drawer.classList.contains('drawer-open')));
  close?.addEventListener('click',()=>setOpen(false));backdrop?.addEventListener('click',()=>setOpen(false));
- scroll.addEventListener('click',e=>{const item=e.target.closest('button[data-t]');if(item){const group=item.closest('[data-drawer-group]');if(group)setGroup(group.dataset.drawerGroup);setOpen(false);}});
+ scroll.addEventListener('click',e=>{if(e.target.closest('button[data-t]'))setOpen(false);});
  document.addEventListener('keydown',e=>{if(e.key==='Escape'&&drawer.classList.contains('drawer-open'))setOpen(false);});
- setGroup('');
+ groups.forEach(g=>{g.open=false;g.classList.remove('is-open');});
 })();
 </script>
 
