@@ -818,20 +818,22 @@ body{background:var(--mk-bg);color:var(--mk-navy)}
   #adminDrawer #rentShortcuts button{max-width:100%;}
 }
 
-/* Final mobile drawer isolation: keep legacy .side mobile-nav grid rules out of the fixed drawer. */
+/* Mobile drawer isolation: override legacy horizontal .side navigation rules at every nested level. */
 @media(max-width:980px){
   #adminDrawer.side{
+    box-sizing:border-box!important;
     display:flex!important;
     flex-direction:column!important;
     align-items:stretch!important;
     justify-content:flex-start!important;
     direction:ltr!important;
+    overflow:hidden!important;
   }
   #adminDrawer .side-nav-scroll{
     position:relative!important;
     inset:auto!important;
     display:flex!important;
-    flex:1 1 0!important;
+    flex:1 1 auto!important;
     flex-direction:column!important;
     align-items:stretch!important;
     justify-content:flex-start!important;
@@ -839,6 +841,7 @@ body{background:var(--mk-bg);color:var(--mk-navy)}
     grid-row:auto!important;
     justify-self:stretch!important;
     align-self:stretch!important;
+    box-sizing:border-box!important;
     width:100%!important;
     min-width:0!important;
     max-width:100%!important;
@@ -846,36 +849,87 @@ body{background:var(--mk-bg);color:var(--mk-navy)}
     padding:14px 12px 18px!important;
     transform:none!important;
     overflow-x:hidden!important;
+    overflow-y:auto!important;
+    overscroll-behavior-x:none!important;
   }
-  #adminDrawer .side-nav-scroll>.side-group{
+  #adminDrawer .side-nav-scroll>.side-group,
+  #adminDrawer .drawer-group,
+  #adminDrawer .drawer-overview-group,
+  #adminDrawer .drawer-group-items,
+  #adminDrawer .drawer-group-items>*,
+  #adminDrawer .rent-nav-section,
+  #adminDrawer .side-rent-group,
+  #adminDrawer .side-rent-group .side-nav-list{
+    box-sizing:border-box!important;
     display:block!important;
+    position:relative!important;
+    float:none!important;
+    inset:auto!important;
+    grid-column:auto!important;
+    grid-row:auto!important;
     flex:0 0 auto!important;
+    align-self:stretch!important;
+    justify-self:stretch!important;
     width:100%!important;
     min-width:0!important;
     max-width:100%!important;
-    margin:0 0 7px!important;
+    margin-inline:0!important;
+    transform:none!important;
   }
+  #adminDrawer .side-nav-scroll>.side-group{margin:0 0 7px!important;}
+  #adminDrawer .drawer-group-items{padding:5px 0 8px!important;overflow-x:hidden!important;}
+  #adminDrawer .drawer-group-items[hidden],
+  #adminDrawer .rent-nav-section[hidden],
+  #adminDrawer .drawer-group[hidden]{display:none!important;}
   #adminDrawer #tabs,
   #adminDrawer .side-nav-list,
   #adminDrawer #rentShortcuts{
     display:grid!important;
+    position:static!important;
+    float:none!important;
     grid-template-columns:minmax(0,1fr)!important;
     align-items:stretch!important;
     justify-items:stretch!important;
+    box-sizing:border-box!important;
     width:100%!important;
     min-width:0!important;
     max-width:100%!important;
+    margin:0!important;
+    padding:0!important;
+    overflow:visible!important;
+    transform:none!important;
   }
   #adminDrawer .drawer-group-toggle,
   #adminDrawer .side-nav-list button,
   #adminDrawer #tabs button,
   #adminDrawer #rentShortcuts button{
+    position:relative!important;
+    float:none!important;
+    inset:auto!important;
     box-sizing:border-box!important;
+    display:flex!important;
+    align-items:center!important;
+    justify-content:flex-start!important;
     width:100%!important;
     min-width:0!important;
     max-width:100%!important;
-    margin-inline:0!important;
+    margin:0!important;
+    transform:none!important;
+    white-space:normal!important;
+    text-align:left!important;
   }
+  #adminDrawer .drawer-group-toggle{justify-content:space-between!important;}
+  #adminDrawer .drawer-group-title,
+  #adminDrawer .side-nav-list button span,
+  #adminDrawer #tabs button span,
+  #adminDrawer #rentShortcuts button span{
+    min-width:0!important;
+    max-width:100%!important;
+    overflow-wrap:anywhere;
+  }
+  #adminDrawer .side-nav-list button .ico,
+  #adminDrawer #tabs button .ico,
+  #adminDrawer #rentShortcuts button .ico{flex:0 0 19px!important;}
 }
 
 </style>
@@ -1648,8 +1702,9 @@ $('#monthLabel').textContent='This month: '+new Date().toLocaleDateString('en-KE
  const app=document.getElementById('app'),drawer=document.getElementById('adminDrawer'),toggle=document.getElementById('drawerToggle'),close=document.getElementById('drawerClose'),backdrop=document.getElementById('drawerBackdrop'),scroll=document.getElementById('sideNavScroll');
  if(!app||!drawer||!toggle||!scroll)return;
  const groups=[...drawer.querySelectorAll('[data-drawer-group]')];
- function setGroup(name){groups.forEach(g=>{const open=!!name&&g.dataset.drawerGroup===name;g.classList.toggle('is-open',open);const b=g.querySelector('.drawer-group-toggle'),items=g.querySelector('.drawer-group-items');if(b)b.setAttribute('aria-expanded',String(open));if(items)items.hidden=!open;});}
- function setOpen(open){if(open){scroll.scrollLeft=0;scroll.scrollTop=0;}drawer.classList.toggle('drawer-open',open);app.classList.toggle('drawer-visible',open);drawer.setAttribute('aria-hidden',String(!open));toggle.setAttribute('aria-expanded',String(open));toggle.setAttribute('aria-label',open?'Close navigation menu':'Open navigation menu');document.body.style.overflow=open?'hidden':'';if(open)close?.focus({preventScroll:true});else toggle.focus({preventScroll:true});}
+ function resetDrawerScroll(){[drawer,scroll,...drawer.querySelectorAll('.drawer-group-items,#tabs,.side-nav-list,#rentShortcuts')].forEach(node=>{if(node){node.scrollLeft=0;}});}
+ function setGroup(name){groups.forEach(g=>{const open=!!name&&g.dataset.drawerGroup===name;g.classList.toggle('is-open',open);const b=g.querySelector('.drawer-group-toggle'),items=g.querySelector('.drawer-group-items');if(b)b.setAttribute('aria-expanded',String(open));if(items)items.hidden=!open;});requestAnimationFrame(resetDrawerScroll);}
+ function setOpen(open){if(open){resetDrawerScroll();scroll.scrollTop=0;}drawer.classList.toggle('drawer-open',open);app.classList.toggle('drawer-visible',open);drawer.setAttribute('aria-hidden',String(!open));toggle.setAttribute('aria-expanded',String(open));toggle.setAttribute('aria-label',open?'Close navigation menu':'Open navigation menu');document.body.style.overflow=open?'hidden':'';if(open)close?.focus({preventScroll:true});else toggle.focus({preventScroll:true});}
  window.mauriskadeSetDrawerOpen=setOpen;window.mauriskadeSetDrawerGroup=setGroup;
  toggle.addEventListener('click',()=>setOpen(!drawer.classList.contains('drawer-open')));
  close?.addEventListener('click',()=>setOpen(false));backdrop?.addEventListener('click',()=>setOpen(false));
