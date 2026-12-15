@@ -817,6 +817,67 @@ body{background:var(--mk-bg);color:var(--mk-navy)}
   #adminDrawer #tabs button,
   #adminDrawer #rentShortcuts button{max-width:100%;}
 }
+
+/* Final mobile drawer isolation: keep legacy .side mobile-nav grid rules out of the fixed drawer. */
+@media(max-width:980px){
+  #adminDrawer.side{
+    display:flex!important;
+    flex-direction:column!important;
+    align-items:stretch!important;
+    justify-content:flex-start!important;
+    direction:ltr!important;
+  }
+  #adminDrawer .side-nav-scroll{
+    position:relative!important;
+    inset:auto!important;
+    display:flex!important;
+    flex:1 1 0!important;
+    flex-direction:column!important;
+    align-items:stretch!important;
+    justify-content:flex-start!important;
+    grid-column:auto!important;
+    grid-row:auto!important;
+    justify-self:stretch!important;
+    align-self:stretch!important;
+    width:100%!important;
+    min-width:0!important;
+    max-width:100%!important;
+    margin:0!important;
+    padding:14px 12px 18px!important;
+    transform:none!important;
+    overflow-x:hidden!important;
+  }
+  #adminDrawer .side-nav-scroll>.side-group{
+    display:block!important;
+    flex:0 0 auto!important;
+    width:100%!important;
+    min-width:0!important;
+    max-width:100%!important;
+    margin:0 0 7px!important;
+  }
+  #adminDrawer #tabs,
+  #adminDrawer .side-nav-list,
+  #adminDrawer #rentShortcuts{
+    display:grid!important;
+    grid-template-columns:minmax(0,1fr)!important;
+    align-items:stretch!important;
+    justify-items:stretch!important;
+    width:100%!important;
+    min-width:0!important;
+    max-width:100%!important;
+  }
+  #adminDrawer .drawer-group-toggle,
+  #adminDrawer .side-nav-list button,
+  #adminDrawer #tabs button,
+  #adminDrawer #rentShortcuts button{
+    box-sizing:border-box!important;
+    width:100%!important;
+    min-width:0!important;
+    max-width:100%!important;
+    margin-inline:0!important;
+  }
+}
+
 </style>
 </head>
 <body>
