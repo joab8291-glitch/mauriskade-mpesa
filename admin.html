@@ -932,6 +932,132 @@ body{background:var(--mk-bg);color:var(--mk-navy)}
   #adminDrawer #rentShortcuts button .ico{flex:0 0 19px!important;}
 }
 
+
+/* iOS-safe accordion layout: avoid CSS Grid sizing/overflow in nested drawer menus.
+   Safari and iOS Chrome both use WebKit; keep every submenu in normal document flow. */
+@media screen and (max-width: 980px) {
+  #adminDrawer.side {
+    display: -webkit-box !important;
+    display: -webkit-flex !important;
+    display: flex !important;
+    -webkit-box-orient: vertical !important;
+    -webkit-box-direction: normal !important;
+    -webkit-flex-direction: column !important;
+    flex-direction: column !important;
+    width: min(86vw, 360px) !important;
+    max-width: 360px !important;
+    min-width: 0 !important;
+    height: 100vh !important;
+    height: 100dvh !important;
+    overflow: hidden !important;
+    -webkit-transform: translateX(-105%);
+  }
+  #adminDrawer.side.drawer-open {
+    -webkit-transform: translateX(0);
+    transform: translateX(0);
+  }
+  #adminDrawer .side-nav-scroll {
+    display: block !important;
+    -webkit-box-flex: 1 !important;
+    -webkit-flex: 1 1 auto !important;
+    flex: 1 1 auto !important;
+    width: 100% !important;
+    min-width: 0 !important;
+    max-width: 100% !important;
+    height: auto !important;
+    min-height: 0 !important;
+    overflow-x: hidden !important;
+    overflow-y: auto !important;
+    -webkit-overflow-scrolling: touch;
+    touch-action: pan-y;
+    overscroll-behavior-y: contain;
+  }
+  #adminDrawer .side-nav-scroll > .side-group,
+  #adminDrawer .drawer-group,
+  #adminDrawer .drawer-overview-group,
+  #adminDrawer .drawer-group-items,
+  #adminDrawer .drawer-group-items > *,
+  #adminDrawer .rent-nav-section,
+  #adminDrawer .side-rent-group,
+  #adminDrawer .side-rent-group .side-nav-list {
+    display: block !important;
+    position: static !important;
+    float: none !important;
+    box-sizing: border-box !important;
+    width: 100% !important;
+    min-width: 0 !important;
+    max-width: 100% !important;
+    margin-left: 0 !important;
+    margin-right: 0 !important;
+    -webkit-transform: none !important;
+    transform: none !important;
+  }
+  #adminDrawer .drawer-group-items {
+    padding: 5px 0 8px 0 !important;
+    overflow: visible !important;
+  }
+  #adminDrawer .drawer-group-items[hidden],
+  #adminDrawer .drawer-group[hidden],
+  #adminDrawer .rent-nav-section[hidden] {
+    display: none !important;
+  }
+  #adminDrawer #tabs,
+  #adminDrawer .side-nav-list,
+  #adminDrawer #rentShortcuts {
+    display: block !important;
+    position: static !important;
+    float: none !important;
+    box-sizing: border-box !important;
+    width: 100% !important;
+    min-width: 0 !important;
+    max-width: 100% !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    overflow: visible !important;
+    -webkit-transform: none !important;
+    transform: none !important;
+  }
+  #adminDrawer .drawer-group-toggle,
+  #adminDrawer #tabs button,
+  #adminDrawer .side-nav-list button,
+  #adminDrawer #rentShortcuts button {
+    display: -webkit-box !important;
+    display: -webkit-flex !important;
+    display: flex !important;
+    -webkit-box-align: center !important;
+    -webkit-align-items: center !important;
+    align-items: center !important;
+    -webkit-box-sizing: border-box !important;
+    box-sizing: border-box !important;
+    position: relative !important;
+    float: none !important;
+    left: auto !important;
+    right: auto !important;
+    width: 100% !important;
+    min-width: 0 !important;
+    max-width: 100% !important;
+    margin: 0 !important;
+    -webkit-transform: none !important;
+    transform: none !important;
+    white-space: normal !important;
+    text-align: left !important;
+  }
+  #adminDrawer .drawer-group-toggle {
+    -webkit-box-pack: justify !important;
+    -webkit-justify-content: space-between !important;
+    justify-content: space-between !important;
+  }
+  #adminDrawer .drawer-group-title,
+  #adminDrawer #tabs button span,
+  #adminDrawer .side-nav-list button span,
+  #adminDrawer #rentShortcuts button span {
+    min-width: 0 !important;
+    max-width: 100% !important;
+    overflow-wrap: anywhere;
+    word-break: normal;
+  }
+}
+
 </style>
 </head>
 <body>
