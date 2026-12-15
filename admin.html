@@ -1845,7 +1845,6 @@ $('#monthLabel').textContent='This month: '+new Date().toLocaleDateString('en-KE
  window.mauriskadeSetDrawerOpen=setOpen;window.mauriskadeSetDrawerGroup=setGroup;
  toggle.addEventListener('click',()=>setOpen(!drawer.classList.contains('drawer-open')));
  close?.addEventListener('click',()=>setOpen(false));backdrop?.addEventListener('click',()=>setOpen(false));
- groups.forEach(g=>g.querySelector('.drawer-group-toggle')?.addEventListener('click',()=>setGroup(g.classList.contains('is-open')?'':g.dataset.drawerGroup)));
  scroll.addEventListener('click',e=>{const item=e.target.closest('button[data-t]');if(item){const group=item.closest('[data-drawer-group]');if(group)setGroup(group.dataset.drawerGroup);setOpen(false);}});
  document.addEventListener('keydown',e=>{if(e.key==='Escape'&&drawer.classList.contains('drawer-open'))setOpen(false);});
  setGroup('');
