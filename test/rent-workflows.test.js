@@ -553,11 +553,12 @@ test('tenancy creation inherits the registered unit meter when the form omits it
     await f.query("INSERT INTO meters(meter_code,tenant_name,flat,phone) VALUES('UNIT-METER-7','Previous Tenant','U-07','254700000001')",[]);
     const unit=(await f.query("INSERT INTO property_units(property_id,meter_code,unit_label) VALUES($1,'UNIT-METER-7','U-07') RETURNING id",[property.id])).rows[0];
     const r=await f.call('POST','/api/admin/rent/leases',{
-      propertyUnitId:unit.id,tenantName:'New Tenant',unitLabel:'U-07',rentAccountRef:'RENT-UNIT07',
+      propertyUnitId:unit.id,tenantName:'New Tenant',tenantIdNumber:'12345678',unitLabel:'U-07',rentAccountRef:'RENT-UNIT07',
       rentAmount:7000,billingFrequency:'monthly',startDate:today(),dueDay:1,tenantPhone:'0700000002'
     },'manager','unit-meter-manager');
     assert.equal(r.statusCode,200,JSON.stringify(r.body));
     assert.equal(r.body.lease.meter_code,'UNIT-METER-7');
+    assert.equal(r.body.lease.national_id_number,'12345678');
     assert.equal(r.body.temporaryCredentials.username,'RENT-UNIT07');
     const user=(await f.query("SELECT meter_code,rent_lease_id,disabled FROM users WHERE username='RENT-UNIT07'",[])).rows[0];
     assert.equal(user.meter_code,'UNIT-METER-7');
