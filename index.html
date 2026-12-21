@@ -556,6 +556,16 @@ table{font-variant-numeric:tabular-nums}
  .portal-tab .ico{width:18px;height:18px}
 }
 @media(prefers-reduced-motion:reduce){.portal-quick{transition:none}}
+
+/* Customer-facing legal policy buttons: visible on desktop and mobile. */
+.site-foot{align-items:center}
+.portal-legal-actions{display:flex;flex-wrap:wrap;align-items:center;gap:10px}
+.portal-legal-actions .btn{min-height:42px;padding:0 14px;font-size:.9rem;text-decoration:none;white-space:normal}
+@media(max-width:640px){
+  .site-foot{align-items:stretch}
+  .portal-legal-actions{display:grid;grid-template-columns:1fr;gap:9px}
+  .portal-legal-actions .btn{width:100%;min-height:46px}
+}
 </style>
 </head>
 <body>
@@ -815,10 +825,15 @@ table{font-variant-numeric:tabular-nums}
   <section class="card portal-extra wide" id="portal-agreement" hidden><div class="card-head"><h2>Tenancy agreement</h2></div><div class="card-body"><p class="notice" id="portalAgreementEmpty" hidden>No tenancy agreement has been uploaded to your account yet. Please contact the property office.</p><div class="agreement-meta" id="portalAgreementMeta"></div><div class="agreement-file-actions" id="portalAgreementFileActions" hidden><a class="btn" id="portalAgreementOpen" href="/api/me/rent/agreement/file" target="_blank" rel="noopener">View agreement</a><a class="btn secondary" id="portalAgreementDownload" href="/api/me/rent/agreement/file" download>Download copy</a></div></div></section>
 </main>
 
-<footer class="site-foot">
-  
-  <nav aria-label="Legal"><a href="/privacy">Privacy</a><a href="/terms">Terms</a><a href="/copyright">Copyright</a></nav>
+<footer class="site-foot" aria-label="Customer portal information">
+  <p>© <span id="portalYear"></span> Mauriskade Management. Your information and portal policies.</p>
+  <nav class="portal-legal-actions" aria-label="Privacy and legal policies">
+    <a class="btn quiet auto" href="/privacy" aria-label="Read the Privacy Policy">Privacy Policy</a>
+    <a class="btn quiet auto" href="/terms" aria-label="Read the Terms and Conditions">Terms &amp; Conditions</a>
+    <a class="btn quiet auto" href="/copyright" aria-label="Read the Copyright Policy">Copyright</a>
+  </nav>
 </footer>
+<script>document.getElementById('portalYear').textContent = String(new Date().getFullYear());</script>
 
 <script>
 document.addEventListener('click',function(event){const button=event.target.closest('[data-password-target]');if(!button)return;event.preventDefault();event.stopPropagation();const input=document.getElementById(button.getAttribute('data-password-target'));if(!input)return;const show=input.type==='password';input.type=show?'text':'password';button.textContent=show?'Hide':'Show';button.setAttribute('aria-label',(show?'Hide ':'Show ')+input.id.replace(/([A-Z])/g,' $1').toLowerCase());button.setAttribute('aria-pressed',String(show));input.focus();},true);
