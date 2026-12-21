@@ -41,3 +41,10 @@ td:first-child{font-weight:700;white-space:nowrap}
 
 @media(max-width:520px){body{font-size:1rem}td:first-child{white-space:normal}.summary{padding:18px 20px}}
 @media print{body{background:#fff;color:#000}a{color:#000}.bar,.foot nav{display:none}.summary,.tablewrap{border-color:#999;background:none;box-shadow:none}.glass::before{display:none}th{background:none;color:#000}}
+
+/* Prominent, always-visible tenant identity disclosure. */
+.data-notice{display:block;margin:24px 0;padding:20px 22px;border:2px solid var(--blue);border-left-width:6px;border-radius:14px;background:#eef7fc;color:var(--text)}
+.data-notice h3{margin:0 0 8px;color:var(--navy);font-size:1.08rem}
+.data-notice p:last-child{margin-bottom:0}
+.data-notice p{overflow-wrap:anywhere}
+@media(max-width:520px){.data-notice{padding:16px}}
