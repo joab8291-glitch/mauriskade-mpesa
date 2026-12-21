@@ -1262,7 +1262,7 @@ app.get('/api/admin/tenant-accounts', wrap(async (req, res) => {
             l.start_date,l.end_date,COALESCE(l.tenant_phone,m.phone) AS phone,
             m.tenant_name AS meter_tenant,m.flat,m.hydro_label
        FROM rent_leases l
-       LEFT JOIN users u ON u.rent_lease_id=l.id OR (l.meter_code IS NOT NULL AND u.meter_code=l.meter_code)
+       LEFT JOIN LATERAL (SELECT account.* FROM users account WHERE account.rent_lease_id=l.id OR (account.rent_lease_id IS NULL AND l.meter_code IS NOT NULL AND account.meter_code=l.meter_code) ORDER BY (account.rent_lease_id=l.id) DESC,account.created_at DESC LIMIT 1) u ON true
        LEFT JOIN meters m ON m.meter_code=l.meter_code
       WHERE ($1='' OR l.tenant_name ILIKE '%'||$1||'%' OR l.unit_label ILIKE '%'||$1||'%' OR l.rent_account_ref ILIKE '%'||$1||'%' OR COALESCE(l.meter_code,'') ILIKE '%'||$1||'%')
       UNION ALL
@@ -1271,7 +1271,7 @@ app.get('/api/admin/tenant-accounts', wrap(async (req, res) => {
             NULL::text AS tenancy_status,NULL::date AS start_date,NULL::date AS end_date,
             m.phone,m.tenant_name AS meter_tenant,m.flat,m.hydro_label
        FROM users u LEFT JOIN meters m ON m.meter_code=u.meter_code
-       WHERE NOT EXISTS (SELECT 1 FROM rent_leases l WHERE l.id=u.rent_lease_id OR (u.meter_code IS NOT NULL AND l.meter_code=u.meter_code))
+       WHERE NOT EXISTS (SELECT 1 FROM rent_leases l WHERE l.id=u.rent_lease_id OR (u.rent_lease_id IS NULL AND u.meter_code IS NOT NULL AND l.meter_code=u.meter_code))
          AND ($1='' OR u.username ILIKE '%'||$1||'%' OR COALESCE(m.tenant_name,'') ILIKE '%'||$1||'%' OR COALESCE(m.flat,'') ILIKE '%'||$1||'%' OR COALESCE(u.meter_code,'') ILIKE '%'||$1||'%')
       ORDER BY lease_tenant NULLS LAST,username
       LIMIT 500`, [q]);
@@ -1284,6 +1284,7 @@ app.post('/api/admin/tenant-accounts/leases/:leaseId/create', wrap(async (req,re
     await client.query('BEGIN');
     const l=(await client.query('SELECT * FROM rent_leases WHERE id=$1 FOR UPDATE',[req.params.leaseId])).rows[0];
     if(!l){await client.query('ROLLBACK');return res.status(404).json({ok:false,message:'Tenancy not found.'});}
+    if(l.status!=='active'){await client.query('ROLLBACK');return res.status(409).json({ok:false,message:'A login can only be created for an active tenancy.'});}
     const existing=(await client.query('SELECT id FROM users WHERE rent_lease_id=$1 OR ($2::text IS NOT NULL AND meter_code=$2) FOR UPDATE',[l.id,l.meter_code])).rows[0];
     if(existing){await client.query('ROLLBACK');return res.status(409).json({ok:false,message:'A customer login is already linked to this tenancy or meter. Refresh Tenant Accounts.'});}
     const collision=(await client.query('SELECT id FROM users WHERE username=$1',[l.rent_account_ref])).rows[0];
@@ -1298,14 +1299,15 @@ app.post('/api/admin/tenant-accounts/leases/:leaseId/create', wrap(async (req,re
 
 app.post('/api/admin/tenant-accounts/:id/reset', wrap(async (req,res) => {
   const password=genPassword();
-  const r=await pool.query('UPDATE users SET password_hash=$2,must_change=true,disabled=false,failed_attempts=0,locked_until=NULL WHERE id=$1 RETURNING id,username,meter_code',[req.params.id,await hashPassword(password)]);
+  const r=await pool.query('UPDATE users SET password_hash=$2,must_change=true,failed_attempts=0,locked_until=NULL WHERE id=$1 RETURNING id,username,meter_code,disabled',[req.params.id,await hashPassword(password)]);
   if(!r.rowCount)return res.status(404).json({ok:false,message:'Tenant account not found.'});
   await pool.query('DELETE FROM sessions WHERE user_id=$1',[r.rows[0].id]);
-  res.json({ok:true,username:r.rows[0].username,meterCode:r.rows[0].meter_code,password});
+  res.json({ok:true,username:r.rows[0].username,meterCode:r.rows[0].meter_code,password,disabled:r.rows[0].disabled});
 }));
 
 app.post('/api/admin/tenant-accounts/:id/disable', wrap(async (req,res) => {
-  const disabled=!!(req.body&&req.body.disabled);
+  if(typeof req.body?.disabled!=='boolean')return res.status(400).json({ok:false,message:'Provide disabled as true or false.'});
+  const disabled=req.body.disabled;
   const r=await pool.query('UPDATE users SET disabled=$2 WHERE id=$1 RETURNING id',[req.params.id,disabled]);
   if(!r.rowCount)return res.status(404).json({ok:false,message:'Tenant account not found.'});
   if(disabled)await pool.query('DELETE FROM sessions WHERE user_id=$1',[r.rows[0].id]);
@@ -1345,16 +1347,20 @@ app.post('/api/admin/meters/:meter', wrap(async (req, res) => {
 app.post('/api/admin/logins/create', wrap(async (req, res) => {
   const codes = Array.isArray(req.body && req.body.meters) ? req.body.meters.map(String) : null;
   const { rows } = await pool.query(
-    `SELECT m.meter_code, m.flat, m.tenant_name, m.rent_account_ref, m.water_account_ref
-       FROM meters m LEFT JOIN users u ON u.meter_code = m.meter_code
-      WHERE u.id IS NULL AND m.rent_account_ref IS NOT NULL ${codes ? 'AND m.meter_code = ANY($1)' : ''}
-      ORDER BY m.rent_account_ref LIMIT 500`, codes ? [codes] : []);
+    `SELECT m.meter_code,m.flat,m.tenant_name,COALESCE(l.rent_account_ref,m.rent_account_ref) rent_account_ref,m.water_account_ref,l.id rent_lease_id
+       FROM meters m LEFT JOIN rent_leases l ON l.meter_code=m.meter_code AND l.status='active'
+        AND l.start_date<=(now() AT TIME ZONE 'Africa/Nairobi')::date
+        AND (l.end_date IS NULL OR l.end_date>=(now() AT TIME ZONE 'Africa/Nairobi')::date)
+      WHERE COALESCE(l.rent_account_ref,m.rent_account_ref) IS NOT NULL
+        AND NOT EXISTS(SELECT 1 FROM users u WHERE u.meter_code=m.meter_code OR (l.id IS NOT NULL AND u.rent_lease_id=l.id))
+        ${codes ? 'AND m.meter_code = ANY($1)' : ''}
+      ORDER BY COALESCE(l.rent_account_ref,m.rent_account_ref) LIMIT 500`, codes ? [codes] : []);
   const created = [];
   for (const m of rows) {
     const password = genPassword();
     const r = await pool.query(
-      `INSERT INTO users (meter_code, username, password_hash) VALUES ($1,$3,$2) ON CONFLICT (meter_code) DO NOTHING RETURNING id`,
-      [m.meter_code, await hashPassword(password), m.rent_account_ref]);
+      `INSERT INTO users (meter_code,rent_lease_id,username,password_hash,must_change,disabled) VALUES ($1,$2,$3,$4,true,false) ON CONFLICT DO NOTHING RETURNING id`,
+      [m.meter_code,m.rent_lease_id,m.rent_account_ref,await hashPassword(password)]);
     if (r.rowCount) {
       created.push({ meterCode: m.meter_code, flat: m.flat, tenantName: m.tenant_name, rentAccountRef: m.rent_account_ref, waterAccountRef: m.water_account_ref, username: m.rent_account_ref, password });
     }
