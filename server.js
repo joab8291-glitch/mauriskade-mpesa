@@ -859,6 +859,18 @@ app.post('/api/mpesa/callback/:secret', async (req, res) => {
     if (!cb || !cb.CheckoutRequestID) return;
     const checkoutId = String(cb.CheckoutRequestID);
     log('MPESA_CALLBACK', { checkoutId, resultCode: cb.ResultCode, resultDesc: cb.ResultDesc });
+    const callbackCode = Number(cb.ResultCode);
+    if (!Number.isFinite(callbackCode)) { log('callback without ResultCode', checkoutId); return; }
+
+    // Failure callbacks do not issue credit, so record them without requiring a success query.
+    if (callbackCode !== 0) {
+      if (await processRentStkCallback(pool, checkoutId, cb, issueToken)) return;
+      await pool.query(
+        `UPDATE transactions SET status='FAILED', result_desc=$2, updated_at=now()
+          WHERE checkout_request_id=$1 AND (status='PENDING_PAYMENT' OR (status='NEEDS_REVIEW' AND last_error='No callback or query result after 30 min'))`,
+        [checkoutId, cb.ResultDesc || `ResultCode ${callbackCode}`]);
+      return;
+    }
 
     // The callback URL secret is only one authentication layer. Confirm the checkout
     // independently with Safaricom before crediting a rent or water ledger.
