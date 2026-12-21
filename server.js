@@ -1352,7 +1352,7 @@ app.post('/api/admin/logins/:meter/disable', wrap(async (req, res) => {
 // "token not already given to someone else". A person confirms before anything is adopted.
 app.get('/api/admin/review', wrap(async (_req, res) => {
   const { rows } = await pool.query(
-    `SELECT id, meter_number, phone, amount, mpesa_receipt, last_error, result_desc, created_at
+    `SELECT id, meter_number, phone, amount, mpesa_receipt, token, last_error, result_desc, created_at
        FROM transactions WHERE status='NEEDS_REVIEW' ORDER BY created_at DESC LIMIT 50`);
   const items = [];
   for (const tx of rows) {
@@ -1394,6 +1394,23 @@ app.post('/api/admin/review/:id', wrap(async (req, res) => {
       [id, `Closed by admin: ${String(note || 'no note').slice(0, 200)}`]);
     return res.json({ ok: true });
   }
+  if (action === 'verify') {
+    if (!cur.token) return res.status(409).json({ ok: false, message: 'There is no stored Hydro token to verify.' });
+    if (/^Amount mismatch/i.test(String(cur.last_error || ''))) {
+      return res.status(409).json({ ok: false, message: 'Amount mismatch: reconcile the actual M-Pesa amount before completing this token review.' });
+    }
+    const record = (await fetchRecords(cur.meter_number)).find(r =>
+      String(r.rechargePassword || '') === String(cur.token)
+      && String(r.meterCode || '') === String(cur.meter_number)
+      && Number(r.rechargeAmount) === Number(cur.amount));
+    if (!record) return res.status(404).json({ ok: false, message: 'The stored token is not yet confirmed in Hydro records for this meter and amount. Do not retry the recharge.' });
+    await pool.query(
+      `UPDATE transactions SET status='TOKEN_ISSUED',water_volume=$2,balance_after=$3,
+              hydro_recharge_no=$4,last_error=NULL,updated_at=now() WHERE id=$1 AND status='NEEDS_REVIEW' AND token=$5`,
+      [id,record.waterVolume??null,record.balanceAfter??null,record.rechargeNo??null,cur.token]);
+    return res.json({ok:true,message:'The stored Hydro token is verified. No new recharge was made.'});
+  }
+
   if (action !== 'adopt' && action !== 'retry') {
     return res.status(400).json({ ok: false, message: 'Unknown action' });
   }
