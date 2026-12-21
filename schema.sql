@@ -153,6 +153,7 @@ CREATE TABLE IF NOT EXISTS public.rent_leases (
  created_at timestamptz NOT NULL DEFAULT now(),
  updated_at timestamptz NOT NULL DEFAULT now()
 );
+ALTER TABLE public.rent_leases ADD COLUMN IF NOT EXISTS national_id_number text;
 CREATE INDEX IF NOT EXISTS rent_leases_meter_idx ON public.rent_leases(meter_code,status);
 CREATE INDEX IF NOT EXISTS rent_leases_ref_idx ON public.rent_leases(rent_account_ref);
 CREATE TABLE IF NOT EXISTS public.rent_charges (
