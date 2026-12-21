@@ -939,7 +939,7 @@ body{background:var(--mk-bg);color:var(--mk-navy)}
    <button role="tab" data-t="recharge" aria-selected="false"><svg class="ico"><use href="#a-bolt"/></svg><span>STS recharge</span></button>
    <button role="tab" data-t="records" aria-selected="false"><svg class="ico"><use href="#a-list"/></svg><span>STS records</span></button>
    <button role="tab" data-t="pricing" aria-selected="false"><svg class="ico"><use href="#a-tag"/></svg><span>Water pricing</span></button>
-   <button type="button" data-t="rent" data-rent-page="tenancies" aria-selected="false"><svg class="ico"><use href="#a-building"/></svg><span>Rent management</span></button>
+   <div class="side-group-heading rent-nav-heading">RENT MANAGEMENT</div>
    <button type="button" data-t="rent" data-rent-page="create"><svg class="ico"><use href="#a-receipt"/></svg><span>Create tenancy</span></button>
    <button type="button" data-t="rent" data-rent-page="tenancies"><svg class="ico"><use href="#a-list"/></svg><span>Tenancies &amp; schedules</span></button>
    <button type="button" data-t="rent" data-rent-page="agreements"><svg class="ico"><use href="#a-receipt"/></svg><span>Tenancy agreements</span></button>
@@ -1063,7 +1063,7 @@ body{background:var(--mk-bg);color:var(--mk-navy)}
         </form>
       </div>
       <div id="rent-tenancies" class="rent-view panel hidden" data-rent-view="tenancies" style="box-shadow:none">
-        <div class="bar"><h3 class="section-title">Tenants and rent schedules</h3><span class="muted small" id="rentLeaseCount"></span></div>
+        <div class="bar"><h3 class="section-title">Tenancies &amp; schedules</h3><span class="muted small" id="rentLeaseCount"></span></div>
         <div class="table-wrap"><table><thead><tr><th>Tenant / unit</th><th>Rent account</th><th>Rent / frequency</th><th>Tenancy</th><th>Actions</th></tr></thead><tbody id="rentLeaseRows"><tr><td colspan="5" class="empty">Load rent records.</td></tr></tbody></table></div>
       </div>
 
@@ -1317,7 +1317,18 @@ $('#paymentReceiptRows').addEventListener('click',async e=>{const b=e.target.clo
 $('#rentManualSave').addEventListener('click',async()=>{const msg=$('#rentManualMsg');try{if(!confirm('Confirm that this cash/bank payment has been independently verified and should be posted to the rent ledger?'))return;await post('/api/admin/rent/payments/manual',{leaseId:$('#rentManualLease').value,amount:Number($('#rentManualAmount').value),paymentDate:$('#rentManualDate').value||null,reference:$('#rentManualReference').value,paperReceiptNumber:$('#rentManualPaperReceipt').value,note:$('#rentManualNote').value});msg.textContent='Verified payment recorded and receipt generated.';$('#rentManualAmount').value='';$('#rentManualReference').value='';$('#rentManualPaperReceipt').value='';$('#rentManualNote').value='';await loadRent();}catch(e){msg.textContent=e.message;}});
 $('#rentAllocationSave').addEventListener('click',async()=>{const msg=$('#rentAllocationMsg');try{await api('/api/admin/rent/settings',{method:'PATCH',body:JSON.stringify({allocationRule:$('#rentAllocationRule').value})});msg.textContent='Allocation rule saved.';}catch(e){msg.textContent=e.message;}});
 $('#rentPaymentReportRows').addEventListener('click',async e=>{const b=e.target.closest('[data-report-id]');if(!b)return;const status=prompt('Set status: investigating, resolved, rejected',b.dataset.reportStatus==='open'?'investigating':b.dataset.reportStatus);if(status===null)return;const staffNote=prompt('Add a staff note explaining the review or resolution:','Checked M-Pesa statement');if(!staffNote)return;try{await api('/api/admin/rent/payments/reports/'+b.dataset.reportId,{method:'PATCH',body:JSON.stringify({status,staffNote})});await loadRent();say('Payment report updated.');}catch(x){say(x.message,true);}});
-$('#rentRefresh').addEventListener('click',()=>loadRent().then(()=>say('Rent records refreshed.')).catch(e=>say(e.message,true)));
+async function refreshRentView(){
+ const selected=document.querySelector('.side-nav-scroll [data-rent-page][aria-current="page"]');
+ const page=selected?.dataset.rentPage||'tenancies';
+ const opsSection=selected?.dataset.opsSection||'';
+ await loadRent();
+ if(page==='reports')await loadRentReports();
+ if(['operations','notifications','staff'].includes(page))await loadRentOperations();
+ if(page==='caretakers')await loadCaretakers();
+ if(page==='agreements')await loadAgreement();
+ return {page,opsSection};
+}
+$('#rentRefresh').addEventListener('click',async()=>{const b=$('#rentRefresh');if(b.disabled)return;b.disabled=true;try{await refreshRentView();say('Rent records refreshed.')}catch(e){say(e.message,true)}finally{b.disabled=false}});
 
 $('#rentPropertyUnit').addEventListener('change',()=>{const o=$('#rentPropertyUnit').selectedOptions[0];if(!o||!o.value)return;$('#rentUnit').value=o.dataset.label||$('#rentUnit').value;$('#rentMeter').value=o.dataset.meter||'';});$('#rentRef').addEventListener('blur',()=>{$('#rentRef').value=$('#rentRef').value.trim().toUpperCase().replace(/_/g,'-').replace(/\s+/g,'');});
 $('#rentLeaseForm').addEventListener('submit',async e=>{e.preventDefault();const b=$('#rentFormMsg');b.textContent='Creating tenancy…';try{const created=await post('/api/admin/rent/leases',{propertyUnitId:$('#rentPropertyUnit').value,meterCode:$('#rentMeter').value||null,tenantName:$('#rentTenant').value,tenantIdNumber:$('#rentTenantIdNumber').value.trim(),tenantPhone:$('#rentTenantPhone').value,tenantEmail:null,securityDeposit:Number($('#rentSecurityDeposit').value||0),noticeDate:null,unitLabel:$('#rentUnit').value,rentAccountRef:$('#rentRef').value.trim().toUpperCase().replace(/_/g,'-'),rentAmount:Number($('#rentAmount').value),billingFrequency:$('#rentFrequency').value,startDate:$('#rentStart').value,endDate:null,dueDay:Number($('#rentDueDay').value),terms:''});e.target.reset();$('#rentDueDay').value='1';b.textContent='Tenancy created and rent schedule generated.'+(created.previousLoginDisabled?' Previous tenant login disabled.':'');if(created.temporaryCredentials)alert('Rent portal credentials for '+created.lease.tenant_name+':\nUsername: '+created.temporaryCredentials.username+'\nTemporary password: '+created.temporaryCredentials.password+'\n\nShare these securely. The tenant must change the password at first sign-in.');await loadRent();}catch(x){b.textContent=x.message}});
@@ -1357,7 +1368,26 @@ function selectManagementMethod(method){const staff=method==='staff';document.qu
 async function connectTenant(event){event.preventDefault();say('');const username=$('#tenantLoginUser').value.replace(/\\s/g,'');const password=$('#tenantLoginPassword').value;if(!username||!password)return say('Enter your account username and password.',true);const button=$('#tenantLoginButton');button.disabled=true;button.textContent='Signing in…';try{const r=await fetch('/api/auth/login',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({username,password})});let j={};try{j=await r.json()}catch{}if(!r.ok||!j.ok)throw new Error(j.message||'Tenant sign-in failed.');$('#tenantLoginPassword').value='';window.location.assign('/');}catch(error){say(error.message||'Unable to sign in. Please try again.',true);}finally{button.disabled=false;button.textContent='Sign in as Tenant';}}
 $('#logout').addEventListener('click',async()=>{if(window.mauriskadeSetDrawerOpen)window.mauriskadeSetDrawerOpen(false);if(staffToken)await fetch('/api/admin/staff/logout',{method:'POST',headers:{Authorization:'Bearer '+staffToken}}).catch(()=>{});key='';staffToken='';staffRole='';staffId='';isStaff=false;S=null;T=null;document.querySelectorAll('.side-nav-scroll button[role="tab"]').forEach(b=>b.hidden=false);syncRentShortcuts();document.querySelectorAll('[data-rent-view]').forEach(e=>e.classList.remove('hidden'));document.querySelectorAll('[data-rent-nav-section]').forEach(e=>e.hidden=false);showApp(false);$('#meters').textContent='';$('#reviews').textContent='Disconnected.';say('Disconnected.')});
 async function loadSummary(){S=await api('/api/admin/summary');renderKpis()}
-$('#refresh').addEventListener('click',async()=>{try{await loadSummary();await Promise.all([loadOverview(),loadTenantAccounts()]);say('Dashboard refreshed.')}catch(e){say(e.message,true)}});
+let dashboardRefreshing=false;
+$('#refresh').addEventListener('click',async()=>{
+ const b=$('#refresh');if(dashboardRefreshing)return;
+ dashboardRefreshing=true;b.disabled=true;b.setAttribute('aria-busy','true');
+ try{
+  const active=document.querySelector('[data-tab]:not(.hidden)');
+  const section=active?.dataset.tab||'overview';
+  if(section==='overview'){await loadSummary();await loadOverview();}
+  else if(section==='tenantAccounts')await loadTenantAccounts();
+  else if(section==='devices')await devLoad(1);
+  else if(section==='pay')await loadMeterList();
+  else if(section==='mpesa')await txLoad(true);
+  else if(section==='recharge')await Promise.all([loadFeatures(),loadMeterList()]);
+  else if(section==='records')await recLoad(1);
+  else if(section==='pricing')await loadPricing();
+  else if(section==='rent')await refreshRentView();
+  say(section==='overview'?'Dashboard refreshed.':'Current section refreshed.');
+ }catch(e){say(e.message,true)}
+ finally{dashboardRefreshing=false;b.disabled=false;b.removeAttribute('aria-busy');}
+});
 
 document.querySelectorAll('[data-home-tab]').forEach(b=>b.addEventListener('click',()=>{const n=b.dataset.homeTab;tab(n);if(n==='rent'&&b.dataset.homePage)rentPage(b.dataset.homePage)}));
 async function loadTenantAccounts(){
