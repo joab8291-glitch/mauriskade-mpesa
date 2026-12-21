@@ -635,7 +635,10 @@ const byUser = (req) => (req.user ? req.user.id : req.ip);
 const pollLimit = rateLimit({ windowMs: 60000, max: 120, key: byUser });
 const payLimit = rateLimit({ windowMs: 10 * 60000, max: 6, key: byUser });
 const adminLimit = rateLimit({ windowMs: 60000, max: 120 });
-const staffLoginLimit = rateLimit({ windowMs: 10 * 60000, max: 8 });
+const staffLoginLimit = rateLimit({
+  windowMs: 10 * 60000, max: 8,
+  key: (req) => `${req.ip}:${String(req.body && req.body.username || '').trim().toLowerCase()}`,
+});
 
 // What the pages need to know before they start
 app.get('/api/config', (_req, res) => {
@@ -1001,11 +1004,28 @@ app.post('/api/admin/staff/login', staffLoginLimit, wrap(async (req, res) => {
   const username = String(req.body && req.body.username || '').trim().toLowerCase();
   const password = String(req.body && req.body.password || '');
   const staff = (await pool.query('SELECT * FROM admin_staff WHERE lower(username)=lower($1) AND active=true', [username])).rows[0];
-  const valid = await verifyPassword(password, staff ? staff.password_hash : await hashPassword('invalid-staff-login-password'));
-  if (!staff || !valid) return res.status(401).json({ ok: false, message: 'Invalid staff username or password.' });
+  const locked = !!(staff && staff.locked_until && new Date(staff.locked_until) > new Date());
+  const candidateHash = staff ? staff.password_hash : await hashPassword('invalid-staff-login-password');
+  const valid = await verifyPassword(password, candidateHash);
+  if (!staff || !valid || locked) {
+    if (staff && !locked) {
+      await pool.query(
+        `UPDATE admin_staff
+            SET failed_attempts=CASE WHEN failed_attempts+1>=5 THEN 0 ELSE failed_attempts+1 END,
+                locked_until=CASE WHEN failed_attempts+1>=5 THEN now()+interval '15 minutes' ELSE locked_until END,
+                updated_at=now()
+          WHERE id=$1`, [staff.id]);
+    }
+    const ipHash = crypto.createHash('sha256').update(String(req.ip || 'unknown')).digest('hex');
+    await pool.query(
+      `INSERT INTO admin_actions(action,detail,status,actor_id,actor_name,actor_role,actor_source,entity_type)
+       VALUES('STAFF_LOGIN_FAILED',$1,'DENIED','system','Authentication','system','login','security')`,
+      [JSON.stringify({ username: username.slice(0, 40), ipHash })]);
+    return res.status(401).json({ ok: false, message: 'Invalid staff username or password.' });
+  }
   const token = crypto.randomBytes(32).toString('base64url');
   await pool.query("INSERT INTO admin_staff_sessions(token_hash,staff_id,expires_at) VALUES($1,$2,now()+interval '12 hours')", [sha256(token), staff.id]);
-  await pool.query('UPDATE admin_staff SET last_login_at=now() WHERE id=$1', [staff.id]);
+  await pool.query('UPDATE admin_staff SET failed_attempts=0,locked_until=NULL,last_login_at=now(),updated_at=now() WHERE id=$1', [staff.id]);
   res.json({ ok: true, token, staff: { id: staff.id, username: staff.username, displayName: staff.display_name, role: staff.role, mustChangePassword: staff.must_change_password } });
 }));
 app.use('/api/admin', adminLimit, adminAuth);
