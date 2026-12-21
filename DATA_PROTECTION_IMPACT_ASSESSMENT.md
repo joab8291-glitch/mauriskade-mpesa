@@ -36,7 +36,7 @@ The Mauriskade property-management platform processes tenant identity and contac
 
 ## Required evidence before sign-off
 
-- ODPC controller/processor registration assessment and applicable certificates.
+- ODPC registration certificates for Mauriskade as controller and Webazi as processor. Property management is a non-exempt mandatory-registration category regardless of turnover or employee count; confirm each entity's current certificate and registered processing purpose.
 - Approved lawful-purpose and lawful-basis register.
 - Signed controller–processor agreement between Mauriskade and Webazi.
 - Provider/subprocessor agreements and current region/transfer evidence.
@@ -45,6 +45,10 @@ The Mauriskade property-management platform processes tenant identity and contac
 - Privileged-account MFA and independent approval evidence.
 - Completed breach-response tabletop exercise.
 - Security test results and payment reconciliation test evidence.
+
+## ODPC registration note
+
+The ODPC's published FAQ and the Third Schedule to the Data Protection (Registration of Data Controllers and Data Processors) Regulations, 2021 list property management (including selling land) as a non-exempt mandatory-registration category regardless of annual turnover/revenue and employee count. Mauriskade should verify its controller registration and Webazi should verify its processor registration for the processing it performs. Official references: [ODPC FAQ](https://www.odpc.go.ke/faqs/) and [Registration Regulations, 2021](https://odpc.go.ke/wp-content/uploads/2024/03/THE-DATA-PROTECTION-REGISTRATION-OF-DATA-CONTROLLERS-AND-DATA-PROCESSORS-REGULATIONS-2021.pdf).
 
 ## Decision
 
