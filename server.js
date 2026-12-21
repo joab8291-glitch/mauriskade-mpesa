@@ -1129,6 +1129,15 @@ app.post('/api/admin/staff/:id/reset-password',requireOwnerStaffAdmin,wrap(async
  await pool.query("INSERT INTO admin_actions(action,detail,status,actor_id,actor_name,actor_role,actor_username,actor_source,entity_type,entity_id) VALUES('STAFF_PASSWORD_RESET',$1,'DONE',$2,$3,$4,$5,$6,'staff',$7)",[JSON.stringify({staffId:req.params.id,username:result.rows[0].username}),req.adminActor.id,req.adminActor.displayName,req.adminActor.role,req.adminActor.username,req.adminActor.source,String(req.params.id)]);
  res.json({ok:true,staff:result.rows[0],temporaryPassword,message:'Temporary password generated. Staff member must change it after signing in.'});
 }));
+app.post('/api/admin/staff/:id/reset-mfa',requireOwnerStaffAdmin,wrap(async(req,res)=>{
+ if(String(req.params.id)===String(req.adminActor.id))return res.status(400).json({ok:false,message:'A second named owner must reset your authenticator. Self-reset is not allowed.'});
+ const target=(await pool.query("SELECT id,username,display_name FROM admin_staff WHERE id=$1 AND role='owner' AND active=true",[req.params.id])).rows[0];
+ if(!target)return res.status(404).json({ok:false,message:'Active owner account not found.'});
+ await pool.query('UPDATE admin_staff SET totp_secret_ciphertext=NULL,totp_pending_ciphertext=NULL,totp_enabled=false,totp_last_counter=NULL,updated_at=now() WHERE id=$1',[target.id]);
+ await pool.query('DELETE FROM admin_staff_sessions WHERE staff_id=$1',[target.id]);
+ await pool.query("INSERT INTO admin_actions(action,detail,status,actor_id,actor_name,actor_role,actor_username,actor_source,entity_type,entity_id) VALUES('OWNER_MFA_RESET',$1,'DONE',$2,$3,$4,$5,$6,'staff',$7)",[JSON.stringify({targetStaffId:target.id,targetUsername:target.username}),req.adminActor.id,req.adminActor.displayName,req.adminActor.role,req.adminActor.username,req.adminActor.source,String(target.id)]);
+ res.json({ok:true,message:'Authenticator reset. The owner must sign in and enrol a new authenticator before accessing management data.'});
+}));
 app.post('/api/admin/staff/change-password',wrap(async(req,res)=>{
   const current=String(req.body&&req.body.currentPassword||''),next=String(req.body&&req.body.newPassword||'');
   if(!req.adminActor||req.adminActor.source!=='staff_session')return res.status(403).json({ok:false,message:'A staff session is required.'});
