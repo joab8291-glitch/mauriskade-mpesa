@@ -375,7 +375,9 @@ CREATE TABLE IF NOT EXISTS public.admin_staff (
  created_by text,
  created_at timestamptz NOT NULL DEFAULT now(),
  updated_at timestamptz NOT NULL DEFAULT now(),
- last_login_at timestamptz
+ last_login_at timestamptz,
+ failed_attempts integer NOT NULL DEFAULT 0,
+ locked_until timestamptz
 );
 CREATE TABLE IF NOT EXISTS public.admin_staff_sessions (
  token_hash text PRIMARY KEY,
