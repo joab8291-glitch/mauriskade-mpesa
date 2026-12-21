@@ -28,6 +28,7 @@ const { Pool } = require('pg');
 const { registerRentRoutes, processRentStkCallback, processRentC2B, makeReceiptPdf } = require('./rent');
 const { registerRentWorkflowRoutes, runRentAutomation } = require('./rent-workflows');
 const { staffRouteAllowed } = require('./staff-permissions');
+const { encryptWithKey, decryptWithKey, newTotpSecret, findTotpCounter, verifyTotp } = require('./data-protection');
 
 const scrypt = promisify(crypto.scrypt);
 
@@ -975,27 +976,29 @@ app.post('/api/mpesa/callback/:secret', async (req, res) => {
 function adminAuth(req, res, next) {
   const got = Buffer.from(req.get('x-admin-key') || '');
   const want = Buffer.from(ADMIN_KEY || '');
-  if (ADMIN_KEY && got.length === want.length && crypto.timingSafeEqual(got, want)) {
+  if (ADMIN_KEY && process.env.REQUIRE_NAMED_OWNER_MFA !== 'true' && got.length === want.length && crypto.timingSafeEqual(got, want)) {
     req.adminActor = { id: 'legacy-owner', username: 'owner', displayName: 'Property Owner', role: 'owner', source: 'legacy_key' };
     return next();
   }
   const bearer = String(req.get('authorization') || '').replace(/^Bearer\s+/i, '').trim();
   if (!bearer || bearer.length < 32) {
-    if (!ADMIN_KEY) return res.status(403).json({ ok: false, message: 'The owner access key is not configured on the server (ADMIN_KEY). Set it on the backend, or sign in with a staff account.' });
+    if (!ADMIN_KEY || process.env.REQUIRE_NAMED_OWNER_MFA === 'true') return res.status(403).json({ ok: false, message: 'Use an individual owner account with two-factor authentication. The legacy shared owner key is disabled.' });
     if (req.get('x-admin-key')) return res.status(403).json({ ok: false, message: 'Incorrect owner access key.' });
     return res.status(403).json({ ok: false, message: 'Sign in with an authorized staff account.' });
   }
-  pool.query(`SELECT s.staff_id, a.username, a.display_name, a.role, a.must_change_password
+  pool.query(`SELECT s.staff_id, s.mfa_verified, a.username, a.display_name, a.role, a.must_change_password, a.totp_enabled
                 FROM admin_staff_sessions s JOIN admin_staff a ON a.id=s.staff_id
                WHERE s.token_hash=$1 AND s.expires_at>now() AND a.active=true`, [sha256(bearer)])
     .then(({ rows }) => {
       const staff = rows[0];
       if (!staff) return res.status(403).json({ ok: false, message: 'Your staff session has expired. Sign in again.' });
       const path=req.path||'';
-      const selfService=['/staff/change-password','/staff/me','/staff/logout'].includes(path);
+      const selfService=['/staff/change-password','/staff/me','/staff/logout','/staff/mfa/setup','/staff/mfa/verify'].includes(path);
+      if(staff.role==='owner'&&!staff.mfa_verified&&!['/staff/mfa/setup','/staff/mfa/verify','/staff/me','/staff/logout'].includes(path))return res.status(403).json({ok:false,mfaRequired:true,message:'Complete owner two-factor authentication before accessing management data.'});
       if(staff.must_change_password&&!selfService)return res.status(403).json({ok:false,mustChangePassword:true,message:'Change your temporary staff password before continuing.'});
       if(!staffRouteAllowed(staff.role,req.method,path))return res.status(403).json({ok:false,message:'Your staff role does not have permission to access this information or action.'});
-      const actor={id:staff.staff_id,username:staff.username,displayName:staff.display_name,role:staff.role,source:'staff_session',assignedPropertyIds:[]};
+      const actor={id:staff.staff_id,username:staff.username,displayName:staff.display_name,role:staff.role,source:'staff_session',assignedPropertyIds:[],mfaVerified:!!staff.mfa_verified};
+      req.staffSessionTokenHash=sha256(bearer);
       const assignments=staff.role==='caretaker'?pool.query('SELECT property_id FROM admin_staff_property_assignments WHERE staff_id=$1 ORDER BY property_id',[staff.staff_id]).then(({rows})=>{actor.assignedPropertyIds=rows.map(x=>x.property_id);}):Promise.resolve();
       assignments.then(()=>{req.adminActor=actor;pool.query('UPDATE admin_staff_sessions SET last_seen_at=now() WHERE token_hash=$1',[sha256(bearer)]).catch(()=>{});next();}).catch(e=>{console.error('staff property assignments',e.message);if(!res.headersSent)res.status(503).json({ok:false,message:'Staff access information is temporarily unavailable.'});});
     }).catch(e => { console.error('admin staff auth', e.message); if (!res.headersSent) res.status(503).json({ ok: false, message: 'Staff authentication is temporarily unavailable.' }); });
@@ -1007,7 +1010,8 @@ app.post('/api/admin/staff/login', staffLoginLimit, wrap(async (req, res) => {
   const locked = !!(staff && staff.locked_until && new Date(staff.locked_until) > new Date());
   const candidateHash = staff ? staff.password_hash : await hashPassword('invalid-staff-login-password');
   const valid = await verifyPassword(password, candidateHash);
-  if (!staff || !valid || locked) {
+  let ownerMfaValid=true,ownerTotpCounter=null;if(staff&&staff.role==='owner'&&staff.totp_enabled){try{ownerTotpCounter=findTotpCounter(decryptWithKey(staff.totp_secret_ciphertext,'MFA_ENCRYPTION_KEY'),req.body&&req.body.totp,Date.now(),1,Number(staff.totp_last_counter??-1));ownerMfaValid=ownerTotpCounter!==null;}catch{ownerMfaValid=false;}}
+  if (!staff || !valid || locked || !ownerMfaValid) {
     if (staff && !locked) {
       await pool.query(
         `UPDATE admin_staff
@@ -1023,12 +1027,45 @@ app.post('/api/admin/staff/login', staffLoginLimit, wrap(async (req, res) => {
       [JSON.stringify({ username: username.slice(0, 40), ipHash })]);
     return res.status(401).json({ ok: false, message: 'Invalid staff username or password.' });
   }
+  if(staff.role==='owner'&&staff.totp_enabled){const consumed=await pool.query('UPDATE admin_staff SET totp_last_counter=$2,updated_at=now() WHERE id=$1 AND COALESCE(totp_last_counter,-1)<$2',[staff.id,ownerTotpCounter]);if(!consumed.rowCount)return res.status(401).json({ok:false,message:'Invalid staff username or password.'});}
   const token = crypto.randomBytes(32).toString('base64url');
-  await pool.query("INSERT INTO admin_staff_sessions(token_hash,staff_id,expires_at) VALUES($1,$2,now()+interval '12 hours')", [sha256(token), staff.id]);
+  const mfaVerified=staff.role!=='owner'||!!staff.totp_enabled;
+  await pool.query("INSERT INTO admin_staff_sessions(token_hash,staff_id,expires_at,mfa_verified) VALUES($1,$2,now()+interval '12 hours',$3)", [sha256(token), staff.id,mfaVerified]);
   await pool.query('UPDATE admin_staff SET failed_attempts=0,locked_until=NULL,last_login_at=now(),updated_at=now() WHERE id=$1', [staff.id]);
-  res.json({ ok: true, token, staff: { id: staff.id, username: staff.username, displayName: staff.display_name, role: staff.role, mustChangePassword: staff.must_change_password } });
+  res.json({ ok: true, token, mfaEnrollmentRequired:staff.role==='owner'&&!staff.totp_enabled, staff: { id: staff.id, username: staff.username, displayName: staff.display_name, role: staff.role, mustChangePassword: staff.must_change_password } });
 }));
 app.use('/api/admin', adminLimit, adminAuth);
+// Record successful reads of endpoints that return tenant or payment-linked personal data.
+// Route-specific audit events set req.auditRecorded and take precedence.
+app.use('/api/admin',(req,res,next)=>{
+ const p=String(req.path||'');
+ const sensitive=req.method==='GET'&&/^\/rent\/(leases|meters|units|agreements|service-ledger|payments\/(all|unallocated|reports)|reports|receipts|combined-payments|communications|disputes|approvals|settlements|followups|notices|deposits|bank-imports|privacy-requests)(\/|$)/.test(p);
+ if(sensitive)res.once('finish',()=>{
+  if(req.auditRecorded||res.statusCode<200||res.statusCode>=400)return;
+  const a=req.adminActor||{id:'unknown',displayName:'Unknown actor',role:'unknown',source:'unknown'};
+  pool.query("INSERT INTO admin_actions(action,detail,status,actor_id,actor_name,actor_role,actor_source,entity_type) VALUES('PERSONAL_DATA_ACCESS',$1,'DONE',$2,$3,$4,$5,'privacy')",[JSON.stringify({path:p,statusCode:res.statusCode}),String(a.id),a.displayName,a.role,a.source]).catch(e=>console.error('personal data access audit failed',e.message));
+ });
+ next();
+});
+
+app.post('/api/admin/staff/mfa/setup',wrap(async(req,res)=>{
+ if(req.adminActor?.role!=='owner')return res.status(403).json({ok:false,message:'Owner account required.'});
+ const secret=newTotpSecret();
+ await pool.query('UPDATE admin_staff SET totp_pending_ciphertext=$2,updated_at=now() WHERE id=$1',[req.adminActor.id,encryptWithKey(secret,'MFA_ENCRYPTION_KEY')]);
+ const label=encodeURIComponent('Mauriskade:'+req.adminActor.username);
+ res.setHeader('Cache-Control','no-store');res.json({ok:true,secret,otpauthUrl:'otpauth://totp/'+label+'?secret='+secret+'&issuer=Mauriskade&algorithm=SHA1&digits=6&period=30'});
+}));
+app.post('/api/admin/staff/mfa/verify',wrap(async(req,res)=>{
+ if(req.adminActor?.role!=='owner')return res.status(403).json({ok:false,message:'Owner account required.'});
+ const row=(await pool.query('SELECT totp_pending_ciphertext FROM admin_staff WHERE id=$1',[req.adminActor.id])).rows[0];
+ if(!row?.totp_pending_ciphertext)return res.status(409).json({ok:false,message:'Start two-factor setup first.'});
+ const secret=decryptWithKey(row.totp_pending_ciphertext,'MFA_ENCRYPTION_KEY'),counter=findTotpCounter(secret,req.body?.totp);
+ if(counter===null)return res.status(400).json({ok:false,message:'That authentication code is invalid or expired.'});
+ await pool.query('UPDATE admin_staff SET totp_secret_ciphertext=totp_pending_ciphertext,totp_pending_ciphertext=NULL,totp_enabled=true,totp_last_counter=$2,updated_at=now() WHERE id=$1',[req.adminActor.id,counter]);
+ if(req.staffSessionTokenHash)await pool.query('UPDATE admin_staff_sessions SET mfa_verified=true WHERE token_hash=$1',[req.staffSessionTokenHash]);
+ await pool.query("INSERT INTO admin_actions(action,detail,status,actor_id,actor_name,actor_role,actor_source,entity_type,entity_id) VALUES('OWNER_MFA_ENABLED',$1,'DONE',$2,$3,'owner','staff_session','security',$2)",[JSON.stringify({method:'TOTP'}),req.adminActor.id,req.adminActor.displayName]);
+ res.json({ok:true,mfaEnabled:true});
+}));
 
 function requireOwnerStaffAdmin(req,res,next){
   if(!req.adminActor || req.adminActor.role!=='owner') return res.status(403).json({ok:false,message:'Only the property owner can manage staff accounts.'});
@@ -1044,9 +1081,10 @@ app.post('/api/admin/staff',requireOwnerStaffAdmin,wrap(async(req,res)=>{
   const role=String(req.body&&req.body.role||'').trim().toLowerCase();
   if(!/^[a-z0-9][a-z0-9._-]{2,39}$/.test(username)) return res.status(400).json({ok:false,message:'Username must be 3–40 characters using letters, numbers, dots, underscores or hyphens.'});
   if(displayName.length<2||displayName.length>100) return res.status(400).json({ok:false,message:'Enter a display name between 2 and 100 characters.'});
-  if(!['manager','finance','caretaker'].includes(role)) return res.status(400).json({ok:false,message:'Choose manager, finance or caretaker.'});
+  if(!['owner','manager','finance','caretaker'].includes(role)) return res.status(400).json({ok:false,message:'Choose owner, manager, finance or caretaker.'});
   const propertyIds=[...new Set(Array.isArray(req.body?.propertyIds)?req.body.propertyIds.map(String):[])];
   const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+  if(role==='owner'&&propertyIds.length)return res.status(400).json({ok:false,message:'Owner accounts cannot be restricted to a caretaker property list.'});
   if(role==='caretaker'&&(!propertyIds.length||propertyIds.some(id=>!uuid.test(id))))return res.status(400).json({ok:false,message:'Assign at least one valid property to a caretaker.'});
   if(role!=='caretaker'&&propertyIds.length)return res.status(400).json({ok:false,message:'Property assignments are only used for caretaker accounts.'});
   if(propertyIds.length){const n=Number((await pool.query("SELECT count(*)::int n FROM properties WHERE id=ANY($1::uuid[]) AND status='active'",[propertyIds])).rows[0].n);if(n!==propertyIds.length)return res.status(400).json({ok:false,message:'One or more selected properties are unavailable.'});}

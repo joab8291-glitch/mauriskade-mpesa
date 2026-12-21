@@ -1,7 +1,8 @@
 function staffRouteAllowed(role, method, path) {
  const p=String(path||'').replace(/\/+$/,'')||'/';
  const verb=String(method||'').toUpperCase();
- if(['/staff/me','/staff/change-password','/staff/logout'].includes(p))return true;
+ if(['/staff/me','/staff/change-password','/staff/logout','/staff/mfa/setup','/staff/mfa/verify'].includes(p))return true;
+ if(role==='owner'&&(p==='/staff'||p.startsWith('/staff/')||p.startsWith('/rent/')))return true;
  if(!p.startsWith('/rent/'))return false;
  if(role==='caretaker')return verb==='GET'&&/^\/rent\/(leases|properties|units|occupancy)$/.test(p);
 

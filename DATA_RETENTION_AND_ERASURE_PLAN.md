@@ -40,10 +40,26 @@
 
 Request ID, date received, request type, verified requester reference (not full ID), affected tenancy/account IDs, assigned officer, legal-hold check, decision, reasons, date completed, response date and evidence reference.
 
-## Implementation status
+## Implementation status (security-review branch)
 
-- Session expiry and tenant portal ID-field exclusion are implemented.
-- Backup retention is configured in the backup workflow and documented as 90 days.
-- A full automated purge/anonymisation job for historic audit, communication, payment payload and ex-tenant records is **not yet implemented**.
-- An export/erasure request workflow and restricted request register are **not yet implemented**.
-- National ID is currently stored as plaintext in the tenancy database; encryption-at-rest at the application-field level is **not yet implemented**. Restrict access and do not export this field until the encryption and masking change is completed.
+- Tenant and staff sessions are eligible for scheduled cleanup after the configured expiry window. The weekly job reads the database policy table.
+- National ID is now stored as AES-256-GCM authenticated ciphertext in `rent_leases.national_id_ciphertext`. The API returns only a mask; the full value is available only through an owner-only reveal endpoint, with a recorded audit event.
+- Existing plaintext National IDs require the one-time `scripts/migrate-national-ids.js` migration. It refuses to run without a valid encryption key, migrates within a transaction, verifies no plaintext values remain, and only then drops the legacy column.
+- Tenant self-service supports authenticated data export and submission/status tracking for access, export, correction, restriction and erasure requests. Owners can review requests and prepare an export. Export and reveal operations are audited.
+- Erasure completion is owner-only, requires an approved request, an ended tenancy, elapsed controller-approved retention periods, and no open dispute or pending financial approval. It removes eligible direct identifiers and portal access while preserving financial ledgers.
+- The weekly GitHub Actions retention workflow executes enabled policies from `privacy_retention_policies`. Expired sessions are enabled by default. National ID and former-tenant contact-data deletion/anonymisation policies are deliberately **disabled by default** until Mauriskade approves the actual retention periods and legal basis. Owner accounts can configure the policy after that approval.
+- Named owner staff accounts and TOTP are implemented. MFA secrets are encrypted with a separate key. The legacy shared owner key can be disabled using `REQUIRE_NAMED_OWNER_MFA=true` after at least one owner account has enrolled and tested TOTP.
+- Financial approvals reject self-approval in application logic and have a database-level maker/checker constraint. A requester cannot approve their own financial action.
+- Personal-data access, National ID reveals, privacy queue views, and data/report exports are written to the admin audit log.
+
+## Deployment and controller decisions still required
+
+1. Generate and configure independent `NATIONAL_ID_ENCRYPTION_KEY` and `MFA_ENCRYPTION_KEY` values in the backend secret store. Never commit them or put them in a database table.
+2. Apply `migrations/20261222_data_protection_controls.sql` and the existing staff-login-lockout migration before deploying the new application code.
+3. Run `node scripts/migrate-national-ids.js` once with production `DATABASE_URL` and `NATIONAL_ID_ENCRYPTION_KEY`. Confirm the script reports completion and that the legacy plaintext column has been dropped.
+4. Create and test at least one named owner account, complete TOTP enrolment, then set `REQUIRE_NAMED_OWNER_MFA=true` in the backend environment. Keep a documented, controlled recovery procedure for loss of the authenticator device.
+5. Add the protected GitHub Actions secret `DATABASE_URL` so the scheduled retention workflow can connect. The workflow is not active until this secret exists.
+6. Mauriskade, as controller, must approve retention periods and legal bases before enabling the national-ID and former-tenant contact-data policies. The seeded 2,555-day value is a draft configuration, not a legal conclusion.
+7. Confirm the ODPC registration position, provider regions/international-transfer safeguards and signed processor agreements separately.
+
+This implementation does not automatically erase signed tenancy agreements or accounting/payment ledgers. Those categories require a separately approved schedule and legal-hold process. It also does not replace identity verification, statutory response deadlines or controller review of each request.

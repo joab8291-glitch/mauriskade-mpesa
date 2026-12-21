@@ -53,3 +53,16 @@ The ODPC's published FAQ and the Third Schedule to the Data Protection (Registra
 ## Decision
 
 This screening identifies high-risk processing due to national ID documents, signed tenancy agreements, payment records and external processors. Mauriskade management should determine, with its data-protection adviser, whether a full DPIA is legally required and approve the mitigations before sign-off.
+
+## Security controls added in the December 2026 review branch
+
+The following application controls are now implemented in the `security-review-2026-12` branch, pending the deployment prerequisites in `DATA_PROTECTION_IMPLEMENTATION_RUNBOOK.md`:
+
+- AES-256-GCM field-level encryption for National ID values, a one-time transactional migration from the legacy plaintext column, masked default display, and an owner-only audited reveal.
+- Individual owner accounts with TOTP, encrypted MFA secrets and an option to disable the legacy shared owner key after enrolment.
+- Authenticated tenant data exports and a privacy-request register for access, export, correction, restriction and erasure.
+- Owner review, export completion and controlled erasure. Erasure is blocked by active tenancies, unapproved retention policies, disputes, pending approvals or unresolved payment/recharge records; financial ledgers are preserved.
+- Configurable scheduled retention policies and a weekly GitHub Actions job. Personal-data purge policies remain disabled until Mauriskade approves the retention periods and legal basis.
+- Maker/checker enforcement for financial approvals and audit events for personal-data reads, National ID reveals and exports.
+
+These controls do not remove the need for Mauriskade to approve retention periods, configure and safeguard both encryption keys, run the legacy-ID migration, create and enrol named owner accounts, configure the scheduled job secret, verify processor agreements/provider regions and confirm ODPC registration. Correction and restriction requests still require a human management decision and appropriate follow-through; the system does not automatically change tenancy data solely from a free-text request.
