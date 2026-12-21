@@ -1024,6 +1024,23 @@ test('rent admin inline JavaScript parses without syntax errors', () => {
 });
 
 
+test('rent navigation is not duplicated and refresh reloads the active section', () => {
+  const html = fs.readFileSync(path.join(__dirname, '..', 'admin.html'), 'utf8');
+  const nav = html.match(/<nav id="tabs"[\\s\\S]*?<\\/nav>/)?.[0] || '';
+  assert.ok(nav, 'admin navigation should exist');
+  assert.equal((nav.match(/data-rent-page="tenancies"/g) || []).length, 1,
+    'Tenancies & schedules must have exactly one navigation entry');
+  assert.doesNotMatch(nav, /<span>Rent management<\\/span>/,
+    'Rent management should be a section heading, not a second link to the tenancies page');
+  assert.match(nav, /side-group-heading rent-nav-heading/);
+  assert.equal((html.match(/id="refresh"/g) || []).length, 1,
+    'the dashboard refresh control must have a unique id');
+  assert.match(html, /async function refreshRentView\\(\\)/);
+  assert.match(html, /else if\\(section==='tenantAccounts'\\)await loadTenantAccounts\\(\\)/);
+  assert.match(html, /else if\\(section==='rent'\\)await refreshRentView\\(\\)/);
+  assert.match(html, /Current section refreshed\\./);
+});
+
 test('manager rent UI does not request finance-only queues or show finance actions', () => {
   const html=fs.readFileSync(path.join(__dirname,'..','admin.html'),'utf8');
   assert.ok(html.includes("manager?Promise.resolve({items:[]}):api('/api/admin/rent/payments/unallocated')"));
