@@ -28,6 +28,7 @@ const { Pool } = require('pg');
 const { registerRentRoutes, processRentStkCallback, processRentC2B, makeReceiptPdf } = require('./rent');
 const { registerRentWorkflowRoutes, runRentAutomation } = require('./rent-workflows');
 const { staffRouteAllowed } = require('./staff-permissions');
+const { encryptWithKey, decryptWithKey, newTotpSecret, findTotpCounter, verifyTotp } = require('./data-protection');
 
 const scrypt = promisify(crypto.scrypt);
 
@@ -36,6 +37,7 @@ const {
   DATABASE_URL,
   HYDRO_BASE_URL,
   HYDRO_TOKEN,
+  ALLOW_INSECURE_HYDRO_HTTP = 'false',
   HYDRO_COMPANY_ID = '10185',
   BUSINESS_NAME = 'Mauriskade Apartments',
   PRICE_PER_M3 = '120',
@@ -65,6 +67,8 @@ if (ADMIN_KEY && ADMIN_KEY.length < 12) {
   process.exit(1);
 }
 if (!ADMIN_KEY) console.warn('ADMIN_KEY is not set: the admin panel is switched off, so no logins can be created.');
+const allowInsecureHydroHttp = String(ALLOW_INSECURE_HYDRO_HTTP).trim().toLowerCase() === 'true';
+if (allowInsecureHydroHttp) console.warn('SECURITY WARNING: Hydro HTTP is explicitly enabled. Hydro bearer credentials and API data are not encrypted in transit. Use only on a trusted private network or temporary controlled test.');
 
 // Supabase session pooler is capped at 15 clients; leave capacity for administration and scheduled jobs.
 const pool = new Pool({ connectionString: DATABASE_URL, max: 5, connectionTimeoutMillis: 10000, idleTimeoutMillis: 30000 });
@@ -233,6 +237,15 @@ const meView = (u) => ({
 /* --------------------------- Hydro IoT client --------------------------- */
 
 async function hydro(method, apiPath, body, timeoutMs = 20000) {
+  // HTTPS is the safe default. Plain HTTP is available only through an explicit
+  // environment opt-in for a controlled/private network while the provider HTTPS endpoint is pending.
+  let hydroUrl;
+  try { hydroUrl = new URL(HYDRO_BASE_URL); } catch { throw new Error('Hydro base URL is invalid.'); }
+  const secureProtocol = hydroUrl.protocol === 'https:';
+  const explicitlyAllowedHttp = hydroUrl.protocol === 'http:' && allowInsecureHydroHttp;
+  if ((!secureProtocol && !explicitlyAllowedHttp) || hydroUrl.username || hydroUrl.password) {
+    throw new Error('Hydro API URL is blocked. Use HTTPS, or explicitly set ALLOW_INSECURE_HYDRO_HTTP=true for a controlled HTTP connection.');
+  }
   const r = await fetch(`${HYDRO_BASE_URL}${apiPath}`, {
     method,
     headers: { Authorization: `Bearer ${HYDRO_TOKEN}`, 'Content-Type': 'application/json' },
@@ -515,6 +528,14 @@ async function issueToken(id, verifyHydroRecord = false) {
 
     if (res.code === 0 && /^\d{20}$/.test(String(res.data))) {
       const token = String(res.data);
+      // Persist the irreversible provider result before any follow-up lookup.
+      // If Hydro's history endpoint is unavailable, review can recover this exact token
+      // without ever issuing a second recharge.
+      await pool.query(
+        `UPDATE transactions SET status='NEEDS_REVIEW', token=$2,
+                last_error='Hydro returned a token; verifying the matching recharge record. Do not retry.',
+                updated_at=now() WHERE id=$1 AND status='ISSUING'`,
+        [id, token]);
       if (verifyHydroRecord) {
         // Manual Paybill water payments are not complete until Hydro's own
         // recharge ledger confirms this exact token, meter and paid amount.
@@ -621,7 +642,10 @@ const byUser = (req) => (req.user ? req.user.id : req.ip);
 const pollLimit = rateLimit({ windowMs: 60000, max: 120, key: byUser });
 const payLimit = rateLimit({ windowMs: 10 * 60000, max: 6, key: byUser });
 const adminLimit = rateLimit({ windowMs: 60000, max: 120 });
-const staffLoginLimit = rateLimit({ windowMs: 10 * 60000, max: 8 });
+const staffLoginLimit = rateLimit({
+  windowMs: 10 * 60000, max: 8,
+  key: (req) => `${req.ip}:${String(req.body && req.body.username || '').trim().toLowerCase()}`,
+});
 
 // What the pages need to know before they start
 app.get('/api/config', (_req, res) => {
@@ -665,7 +689,8 @@ app.post('/api/auth/login', loginLimit, wrap(async (req, res) => {
     return bad();
   }
   if (u.locked_until && new Date(u.locked_until) > new Date()) {
-    return res.status(429).json({ ok: false, message: 'Too many wrong attempts. Try again in 15 minutes.' });
+    // Same response as an unknown username or wrong password; do not reveal account existence.
+    return bad();
   }
   if (!(await verifyPassword(password, u.password_hash))) {
     await pool.query(
@@ -844,6 +869,34 @@ app.post('/api/mpesa/callback/:secret', async (req, res) => {
     if (!cb || !cb.CheckoutRequestID) return;
     const checkoutId = String(cb.CheckoutRequestID);
     log('MPESA_CALLBACK', { checkoutId, resultCode: cb.ResultCode, resultDesc: cb.ResultDesc });
+    const callbackCode = Number(cb.ResultCode);
+    if (!Number.isFinite(callbackCode)) { log('callback without ResultCode', checkoutId); return; }
+
+    // Failure callbacks do not issue credit, so record them without requiring a success query.
+    if (callbackCode !== 0) {
+      if (await processRentStkCallback(pool, checkoutId, cb, issueToken)) return;
+      await pool.query(
+        `UPDATE transactions SET status='FAILED', result_desc=$2, updated_at=now()
+          WHERE checkout_request_id=$1 AND (status='PENDING_PAYMENT' OR (status='NEEDS_REVIEW' AND last_error='No callback or query result after 30 min'))`,
+        [checkoutId, cb.ResultDesc || `ResultCode ${callbackCode}`]);
+      return;
+    }
+
+    // The callback URL secret is only one authentication layer. Confirm the checkout
+    // independently with Safaricom before crediting a rent or water ledger.
+    let confirmation;
+    try { confirmation = await stkQuery(checkoutId); }
+    catch (e) {
+      log('MPESA_CALLBACK_STK_QUERY_UNAVAILABLE', { checkoutId, error: e.message });
+      return; // leave pending for the normal reconciliation worker
+    }
+    if (String(confirmation.ResponseCode) !== '0' || String(confirmation.ResultCode) !== '0') {
+      log('MPESA_CALLBACK_NOT_CONFIRMED_BY_STK_QUERY', {
+        checkoutId, responseCode: confirmation.ResponseCode, resultCode: confirmation.ResultCode,
+      });
+      return;
+    }
+
     if (await processRentStkCallback(pool, checkoutId, cb, issueToken)) return; // Rent-only stays isolated; combined rows are split only after total verification.
     const code = Number(cb.ResultCode);
     if (!Number.isFinite(code)) { log('callback without ResultCode', checkoutId); return; }
@@ -929,27 +982,29 @@ app.post('/api/mpesa/callback/:secret', async (req, res) => {
 function adminAuth(req, res, next) {
   const got = Buffer.from(req.get('x-admin-key') || '');
   const want = Buffer.from(ADMIN_KEY || '');
-  if (ADMIN_KEY && got.length === want.length && crypto.timingSafeEqual(got, want)) {
+  if (ADMIN_KEY && process.env.REQUIRE_NAMED_OWNER_MFA !== 'true' && got.length === want.length && crypto.timingSafeEqual(got, want)) {
     req.adminActor = { id: 'legacy-owner', username: 'owner', displayName: 'Property Owner', role: 'owner', source: 'legacy_key' };
     return next();
   }
   const bearer = String(req.get('authorization') || '').replace(/^Bearer\s+/i, '').trim();
   if (!bearer || bearer.length < 32) {
-    if (!ADMIN_KEY) return res.status(403).json({ ok: false, message: 'The owner access key is not configured on the server (ADMIN_KEY). Set it on the backend, or sign in with a staff account.' });
+    if (!ADMIN_KEY || process.env.REQUIRE_NAMED_OWNER_MFA === 'true') return res.status(403).json({ ok: false, message: 'Use an individual owner account with two-factor authentication. The legacy shared owner key is disabled.' });
     if (req.get('x-admin-key')) return res.status(403).json({ ok: false, message: 'Incorrect owner access key.' });
     return res.status(403).json({ ok: false, message: 'Sign in with an authorized staff account.' });
   }
-  pool.query(`SELECT s.staff_id, a.username, a.display_name, a.role, a.must_change_password
+  pool.query(`SELECT s.staff_id, s.mfa_verified, a.username, a.display_name, a.role, a.must_change_password, a.totp_enabled
                 FROM admin_staff_sessions s JOIN admin_staff a ON a.id=s.staff_id
                WHERE s.token_hash=$1 AND s.expires_at>now() AND a.active=true`, [sha256(bearer)])
     .then(({ rows }) => {
       const staff = rows[0];
       if (!staff) return res.status(403).json({ ok: false, message: 'Your staff session has expired. Sign in again.' });
       const path=req.path||'';
-      const selfService=['/staff/change-password','/staff/me','/staff/logout'].includes(path);
+      const selfService=['/staff/change-password','/staff/me','/staff/logout','/staff/mfa/setup','/staff/mfa/verify'].includes(path);
+      if(staff.role==='owner'&&!staff.mfa_verified&&!['/staff/mfa/setup','/staff/mfa/verify','/staff/me','/staff/logout'].includes(path))return res.status(403).json({ok:false,mfaRequired:true,message:'Complete owner two-factor authentication before accessing management data.'});
       if(staff.must_change_password&&!selfService)return res.status(403).json({ok:false,mustChangePassword:true,message:'Change your temporary staff password before continuing.'});
       if(!staffRouteAllowed(staff.role,req.method,path))return res.status(403).json({ok:false,message:'Your staff role does not have permission to access this information or action.'});
-      const actor={id:staff.staff_id,username:staff.username,displayName:staff.display_name,role:staff.role,source:'staff_session',assignedPropertyIds:[]};
+      const actor={id:staff.staff_id,username:staff.username,displayName:staff.display_name,role:staff.role,source:'staff_session',assignedPropertyIds:[],mfaVerified:!!staff.mfa_verified};
+      req.staffSessionTokenHash=sha256(bearer);
       const assignments=staff.role==='caretaker'?pool.query('SELECT property_id FROM admin_staff_property_assignments WHERE staff_id=$1 ORDER BY property_id',[staff.staff_id]).then(({rows})=>{actor.assignedPropertyIds=rows.map(x=>x.property_id);}):Promise.resolve();
       assignments.then(()=>{req.adminActor=actor;pool.query('UPDATE admin_staff_sessions SET last_seen_at=now() WHERE token_hash=$1',[sha256(bearer)]).catch(()=>{});next();}).catch(e=>{console.error('staff property assignments',e.message);if(!res.headersSent)res.status(503).json({ok:false,message:'Staff access information is temporarily unavailable.'});});
     }).catch(e => { console.error('admin staff auth', e.message); if (!res.headersSent) res.status(503).json({ ok: false, message: 'Staff authentication is temporarily unavailable.' }); });
@@ -958,14 +1013,65 @@ app.post('/api/admin/staff/login', staffLoginLimit, wrap(async (req, res) => {
   const username = String(req.body && req.body.username || '').trim().toLowerCase();
   const password = String(req.body && req.body.password || '');
   const staff = (await pool.query('SELECT * FROM admin_staff WHERE lower(username)=lower($1) AND active=true', [username])).rows[0];
-  const valid = await verifyPassword(password, staff ? staff.password_hash : await hashPassword('invalid-staff-login-password'));
-  if (!staff || !valid) return res.status(401).json({ ok: false, message: 'Invalid staff username or password.' });
+  const locked = !!(staff && staff.locked_until && new Date(staff.locked_until) > new Date());
+  const candidateHash = staff ? staff.password_hash : await hashPassword('invalid-staff-login-password');
+  const valid = await verifyPassword(password, candidateHash);
+  let ownerMfaValid=true,ownerTotpCounter=null;if(staff&&staff.role==='owner'&&staff.totp_enabled){try{ownerTotpCounter=findTotpCounter(decryptWithKey(staff.totp_secret_ciphertext,'MFA_ENCRYPTION_KEY'),req.body&&req.body.totp,Date.now(),1,Number(staff.totp_last_counter??-1));ownerMfaValid=ownerTotpCounter!==null;}catch{ownerMfaValid=false;}}
+  if (!staff || !valid || locked || !ownerMfaValid) {
+    if (staff && !locked) {
+      await pool.query(
+        `UPDATE admin_staff
+            SET failed_attempts=CASE WHEN failed_attempts+1>=5 THEN 0 ELSE failed_attempts+1 END,
+                locked_until=CASE WHEN failed_attempts+1>=5 THEN now()+interval '15 minutes' ELSE locked_until END,
+                updated_at=now()
+          WHERE id=$1`, [staff.id]);
+    }
+    const ipHash = crypto.createHash('sha256').update(String(req.ip || 'unknown')).digest('hex');
+    await pool.query(
+      `INSERT INTO admin_actions(action,detail,status,actor_id,actor_name,actor_role,actor_source,entity_type)
+       VALUES('STAFF_LOGIN_FAILED',$1,'DENIED','system','Authentication','system','login','security')`,
+      [JSON.stringify({ username: username.slice(0, 40), ipHash })]);
+    return res.status(401).json({ ok: false, message: 'Invalid staff username or password.' });
+  }
+  if(staff.role==='owner'&&staff.totp_enabled){const consumed=await pool.query('UPDATE admin_staff SET totp_last_counter=$2,updated_at=now() WHERE id=$1 AND COALESCE(totp_last_counter,-1)<$2',[staff.id,ownerTotpCounter]);if(!consumed.rowCount)return res.status(401).json({ok:false,message:'Invalid staff username or password.'});}
   const token = crypto.randomBytes(32).toString('base64url');
-  await pool.query("INSERT INTO admin_staff_sessions(token_hash,staff_id,expires_at) VALUES($1,$2,now()+interval '12 hours')", [sha256(token), staff.id]);
-  await pool.query('UPDATE admin_staff SET last_login_at=now() WHERE id=$1', [staff.id]);
-  res.json({ ok: true, token, staff: { id: staff.id, username: staff.username, displayName: staff.display_name, role: staff.role, mustChangePassword: staff.must_change_password } });
+  const mfaVerified=staff.role!=='owner'||!!staff.totp_enabled;
+  await pool.query("INSERT INTO admin_staff_sessions(token_hash,staff_id,expires_at,mfa_verified) VALUES($1,$2,now()+interval '12 hours',$3)", [sha256(token), staff.id,mfaVerified]);
+  await pool.query('UPDATE admin_staff SET failed_attempts=0,locked_until=NULL,last_login_at=now(),updated_at=now() WHERE id=$1', [staff.id]);
+  res.json({ ok: true, token, mfaEnrollmentRequired:staff.role==='owner'&&!staff.totp_enabled, staff: { id: staff.id, username: staff.username, displayName: staff.display_name, role: staff.role, mustChangePassword: staff.must_change_password } });
 }));
 app.use('/api/admin', adminLimit, adminAuth);
+// Record successful reads of endpoints that return tenant or payment-linked personal data.
+// Route-specific audit events set req.auditRecorded and take precedence.
+app.use('/api/admin',(req,res,next)=>{
+ const p=String(req.path||'');
+ const sensitive=req.method==='GET'&&/^\/rent\/(leases|meters|units|agreements|service-ledger|payments\/(all|unallocated|reports)|reports|receipts|combined-payments|communications|disputes|approvals|settlements|followups|notices|deposits|bank-imports|privacy-requests)(\/|$)/.test(p);
+ if(sensitive)res.once('finish',()=>{
+  if(req.auditRecorded||res.statusCode<200||res.statusCode>=400)return;
+  const a=req.adminActor||{id:'unknown',displayName:'Unknown actor',role:'unknown',source:'unknown'};
+  pool.query("INSERT INTO admin_actions(action,detail,status,actor_id,actor_name,actor_role,actor_source,entity_type) VALUES('PERSONAL_DATA_ACCESS',$1,'DONE',$2,$3,$4,$5,'privacy')",[JSON.stringify({path:p,statusCode:res.statusCode}),String(a.id),a.displayName,a.role,a.source]).catch(e=>console.error('personal data access audit failed',e.message));
+ });
+ next();
+});
+
+app.post('/api/admin/staff/mfa/setup',wrap(async(req,res)=>{
+ if(req.adminActor?.role!=='owner')return res.status(403).json({ok:false,message:'Owner account required.'});
+ const secret=newTotpSecret();
+ await pool.query('UPDATE admin_staff SET totp_pending_ciphertext=$2,updated_at=now() WHERE id=$1',[req.adminActor.id,encryptWithKey(secret,'MFA_ENCRYPTION_KEY')]);
+ const label=encodeURIComponent('Mauriskade:'+req.adminActor.username);
+ res.setHeader('Cache-Control','no-store');res.json({ok:true,secret,otpauthUrl:'otpauth://totp/'+label+'?secret='+secret+'&issuer=Mauriskade&algorithm=SHA1&digits=6&period=30'});
+}));
+app.post('/api/admin/staff/mfa/verify',wrap(async(req,res)=>{
+ if(req.adminActor?.role!=='owner')return res.status(403).json({ok:false,message:'Owner account required.'});
+ const row=(await pool.query('SELECT totp_pending_ciphertext FROM admin_staff WHERE id=$1',[req.adminActor.id])).rows[0];
+ if(!row?.totp_pending_ciphertext)return res.status(409).json({ok:false,message:'Start two-factor setup first.'});
+ const secret=decryptWithKey(row.totp_pending_ciphertext,'MFA_ENCRYPTION_KEY'),counter=findTotpCounter(secret,req.body?.totp);
+ if(counter===null)return res.status(400).json({ok:false,message:'That authentication code is invalid or expired.'});
+ await pool.query('UPDATE admin_staff SET totp_secret_ciphertext=totp_pending_ciphertext,totp_pending_ciphertext=NULL,totp_enabled=true,totp_last_counter=$2,updated_at=now() WHERE id=$1',[req.adminActor.id,counter]);
+ if(req.staffSessionTokenHash)await pool.query('UPDATE admin_staff_sessions SET mfa_verified=true WHERE token_hash=$1',[req.staffSessionTokenHash]);
+ await pool.query("INSERT INTO admin_actions(action,detail,status,actor_id,actor_name,actor_role,actor_source,entity_type,entity_id) VALUES('OWNER_MFA_ENABLED',$1,'DONE',$2,$3,'owner','staff_session','security',$2)",[JSON.stringify({method:'TOTP'}),req.adminActor.id,req.adminActor.displayName]);
+ res.json({ok:true,mfaEnabled:true});
+}));
 
 function requireOwnerStaffAdmin(req,res,next){
   if(!req.adminActor || req.adminActor.role!=='owner') return res.status(403).json({ok:false,message:'Only the property owner can manage staff accounts.'});
@@ -981,9 +1087,10 @@ app.post('/api/admin/staff',requireOwnerStaffAdmin,wrap(async(req,res)=>{
   const role=String(req.body&&req.body.role||'').trim().toLowerCase();
   if(!/^[a-z0-9][a-z0-9._-]{2,39}$/.test(username)) return res.status(400).json({ok:false,message:'Username must be 3–40 characters using letters, numbers, dots, underscores or hyphens.'});
   if(displayName.length<2||displayName.length>100) return res.status(400).json({ok:false,message:'Enter a display name between 2 and 100 characters.'});
-  if(!['manager','finance','caretaker'].includes(role)) return res.status(400).json({ok:false,message:'Choose manager, finance or caretaker.'});
+  if(!['owner','manager','finance','caretaker'].includes(role)) return res.status(400).json({ok:false,message:'Choose owner, manager, finance or caretaker.'});
   const propertyIds=[...new Set(Array.isArray(req.body?.propertyIds)?req.body.propertyIds.map(String):[])];
   const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+  if(role==='owner'&&propertyIds.length)return res.status(400).json({ok:false,message:'Owner accounts cannot be restricted to a caretaker property list.'});
   if(role==='caretaker'&&(!propertyIds.length||propertyIds.some(id=>!uuid.test(id))))return res.status(400).json({ok:false,message:'Assign at least one valid property to a caretaker.'});
   if(role!=='caretaker'&&propertyIds.length)return res.status(400).json({ok:false,message:'Property assignments are only used for caretaker accounts.'});
   if(propertyIds.length){const n=Number((await pool.query("SELECT count(*)::int n FROM properties WHERE id=ANY($1::uuid[]) AND status='active'",[propertyIds])).rows[0].n);if(n!==propertyIds.length)return res.status(400).json({ok:false,message:'One or more selected properties are unavailable.'});}
@@ -1027,6 +1134,15 @@ app.post('/api/admin/staff/:id/reset-password',requireOwnerStaffAdmin,wrap(async
  await pool.query('DELETE FROM admin_staff_sessions WHERE staff_id=$1',[req.params.id]);
  await pool.query("INSERT INTO admin_actions(action,detail,status,actor_id,actor_name,actor_role,actor_username,actor_source,entity_type,entity_id) VALUES('STAFF_PASSWORD_RESET',$1,'DONE',$2,$3,$4,$5,$6,'staff',$7)",[JSON.stringify({staffId:req.params.id,username:result.rows[0].username}),req.adminActor.id,req.adminActor.displayName,req.adminActor.role,req.adminActor.username,req.adminActor.source,String(req.params.id)]);
  res.json({ok:true,staff:result.rows[0],temporaryPassword,message:'Temporary password generated. Staff member must change it after signing in.'});
+}));
+app.post('/api/admin/staff/:id/reset-mfa',requireOwnerStaffAdmin,wrap(async(req,res)=>{
+ if(String(req.params.id)===String(req.adminActor.id))return res.status(400).json({ok:false,message:'A second named owner must reset your authenticator. Self-reset is not allowed.'});
+ const target=(await pool.query("SELECT id,username,display_name FROM admin_staff WHERE id=$1 AND role='owner' AND active=true",[req.params.id])).rows[0];
+ if(!target)return res.status(404).json({ok:false,message:'Active owner account not found.'});
+ await pool.query('UPDATE admin_staff SET totp_secret_ciphertext=NULL,totp_pending_ciphertext=NULL,totp_enabled=false,totp_last_counter=NULL,updated_at=now() WHERE id=$1',[target.id]);
+ await pool.query('DELETE FROM admin_staff_sessions WHERE staff_id=$1',[target.id]);
+ await pool.query("INSERT INTO admin_actions(action,detail,status,actor_id,actor_name,actor_role,actor_username,actor_source,entity_type,entity_id) VALUES('OWNER_MFA_RESET',$1,'DONE',$2,$3,$4,$5,$6,'staff',$7)",[JSON.stringify({targetStaffId:target.id,targetUsername:target.username}),req.adminActor.id,req.adminActor.displayName,req.adminActor.role,req.adminActor.username,req.adminActor.source,String(target.id)]);
+ res.json({ok:true,message:'Authenticator reset. The owner must sign in and enrol a new authenticator before accessing management data.'});
 }));
 app.post('/api/admin/staff/change-password',wrap(async(req,res)=>{
   const current=String(req.body&&req.body.currentPassword||''),next=String(req.body&&req.body.newPassword||'');
@@ -1289,7 +1405,7 @@ app.post('/api/admin/logins/:meter/disable', wrap(async (req, res) => {
 // "token not already given to someone else". A person confirms before anything is adopted.
 app.get('/api/admin/review', wrap(async (_req, res) => {
   const { rows } = await pool.query(
-    `SELECT id, meter_number, phone, amount, mpesa_receipt, last_error, result_desc, created_at
+    `SELECT id, meter_number, phone, amount, mpesa_receipt, token, last_error, result_desc, created_at
        FROM transactions WHERE status='NEEDS_REVIEW' ORDER BY created_at DESC LIMIT 50`);
   const items = [];
   for (const tx of rows) {
@@ -1331,8 +1447,36 @@ app.post('/api/admin/review/:id', wrap(async (req, res) => {
       [id, `Closed by admin: ${String(note || 'no note').slice(0, 200)}`]);
     return res.json({ ok: true });
   }
+  if (action === 'verify') {
+    if (!cur.token) return res.status(409).json({ ok: false, message: 'There is no stored Hydro token to verify.' });
+    if (/^Amount mismatch/i.test(String(cur.last_error || ''))) {
+      return res.status(409).json({ ok: false, message: 'Amount mismatch: reconcile the actual M-Pesa amount before completing this token review.' });
+    }
+    const record = (await fetchRecords(cur.meter_number)).find(r =>
+      String(r.rechargePassword || '') === String(cur.token)
+      && String(r.meterCode || '') === String(cur.meter_number)
+      && Number(r.rechargeAmount) === Number(cur.amount));
+    if (!record) return res.status(404).json({ ok: false, message: 'The stored token is not yet confirmed in Hydro records for this meter and amount. Do not retry the recharge.' });
+    await pool.query(
+      `UPDATE transactions SET status='TOKEN_ISSUED',water_volume=$2,balance_after=$3,
+              hydro_recharge_no=$4,last_error=NULL,updated_at=now() WHERE id=$1 AND status='NEEDS_REVIEW' AND token=$5`,
+      [id,record.waterVolume??null,record.balanceAfter??null,record.rechargeNo??null,cur.token]);
+    return res.json({ok:true,message:'The stored Hydro token is verified. No new recharge was made.'});
+  }
+
   if (action !== 'adopt' && action !== 'retry') {
     return res.status(400).json({ ok: false, message: 'Unknown action' });
+  }
+
+  // A stored token means Hydro may already have credited the meter. Never recharge
+  // again or replace that token through the review endpoint.
+  if (cur.token) {
+    return res.status(409).json({ ok: false, message: 'A Hydro token is already stored for this payment. Verify it against Hydro records; retry and token replacement are blocked.' });
+  }
+  // The requested amount is not proof of the amount received. Mismatches require
+  // independent Paybill/Safaricom reconciliation; ordinary adopt/retry is prohibited.
+  if (/^Amount mismatch/i.test(String(cur.last_error || ''))) {
+    return res.status(409).json({ ok: false, message: 'Amount mismatch: retry and adopt are blocked. Reconcile the actual M-Pesa amount and receipt before any manual correction.' });
   }
 
   // Both remaining actions give the customer water, so payment must be on record.
@@ -1346,7 +1490,10 @@ app.post('/api/admin/review/:id', wrap(async (req, res) => {
 
   if (action === 'adopt') {
     if (!/^\d{20}$/.test(String(token || ''))) return res.status(400).json({ ok: false, message: 'token must be 20 digits' });
-    const inRecords = (await fetchRecords(cur.meter_number)).some((r) => r.rechargePassword === token);
+    const inRecords = (await fetchRecords(cur.meter_number)).some((r) =>
+      String(r.rechargePassword || '') === String(token)
+      && String(r.meterCode || '') === String(cur.meter_number)
+      && Number(r.rechargeAmount) === Number(cur.amount));
     if (!inRecords) return res.status(404).json({ ok: false, message: 'That token is not in this meter\'s recharge records.' });
     const used = await pool.query(`SELECT 1 FROM transactions WHERE token=$1`, [token]);
     if (used.rowCount) return res.status(409).json({ ok: false, message: 'That token already belongs to another transaction.' });
@@ -1358,8 +1505,12 @@ app.post('/api/admin/review/:id', wrap(async (req, res) => {
   }
 
   // retry: the person has checked the records and decided no token was issued
-  await pool.query(
-    `UPDATE transactions SET status='RETRY', attempts=0, next_retry_at=now(), updated_at=now() WHERE id=$1`, [id]);
+  const queued = await pool.query(
+    `UPDATE transactions SET status='RETRY', attempts=0, next_retry_at=now(), updated_at=now()
+      WHERE id=$1 AND status='NEEDS_REVIEW' AND token IS NULL
+        AND (last_error IS NULL OR last_error NOT LIKE 'Amount mismatch%')
+      RETURNING id`, [id]);
+  if (!queued.rowCount) return res.status(409).json({ ok: false, message: 'This payment is no longer eligible for a retry. Refresh the review queue and reconcile it manually.' });
   res.json({ ok: true, message: 'Queued. The worker will issue the token within 30 seconds.' });
 }));
 

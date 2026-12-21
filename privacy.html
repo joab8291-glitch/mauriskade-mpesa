@@ -24,7 +24,7 @@
 
   <main>
     <h1>Privacy Policy</h1>
-    <p class="updated">Last updated 24 November 2026</p>
+    <p class="updated">Last updated 21 December 2026</p>
 
     <div class="summary glass">
       <h2>The short version</h2>
@@ -32,12 +32,13 @@
         <li>For tenancy administration, we may collect your full legal name, Kenyan national ID or other identity-document details, phone number and unit information.</li>
         <li>We never see your M-Pesa PIN. You enter it on your own phone.</li>
         <li>We do not sell your data, send marketing, or track you across other websites.</li>
+        <li>National ID numbers are encrypted in the database, masked in ordinary admin lists and revealed only to an owner account with access recorded in an audit log.</li>
         <li>You can ask to access or correct your information, or request deletion where the law allows.</li>
       </ul>
     </div>
 
     <h2>1. Who we are</h2>
-    <p><span data-biz>Mauriskade Apartments</span> ("we", "us") runs this portal so residents can buy prepaid water credit for their meter. Under the Data Protection Act, 2019 of Kenya, we are the data controller for the personal data described here.</p>
+    <p><span data-biz>Mauriskade Apartments</span> ("we", "us") operates the property-management service, including tenancy administration, rent and deposit records, service charges, resident communications and prepaid water credit. Mauriskade Apartments is the data controller for the personal data described here under Kenya's Data Protection Act, 2019.</p>
     <p>The portal is built and maintained for us by Webazi Digital Solutions, Thika, Kenya. Webazi Digital Solutions handles your data only on our instructions, as our data processor.</p>
     <p>Questions about your data go to <span data-contact>the Mauriskade Apartments management office</span>.</p>
 
@@ -56,7 +57,7 @@
     <div class="data-notice" role="note" aria-label="Important tenant information notice">
       <h3>Important: tenant identity details are part of our records</h3>
       <p>Where required for tenancy administration, management collects and records each tenant's <strong>full legal names and national ID number</strong> (or equivalent identity-document details). These are personal data and are used to identify the tenant, verify the tenancy and maintain accurate rent and water account records. They are not displayed publicly to other tenants.</p>
-      <p>These details are visible to authorised Mauriskade management personnel and, where necessary to provide technical support, the appointed data processor. They are not routinely shared with Safaricom or the water-meter platform for payment/token processing.</p>
+      <p>The full National ID value is encrypted in the database and can be revealed only through an owner-only management action that is recorded in the audit log. Ordinary tenancy lists show a masked value. Webazi Digital Solutions has no routine need to view the full value and acts only on Mauriskade instructions. These details are not routinely shared with Safaricom or the water-meter platform for payment/token processing.</p>
     </div>
     <p>Information may be provided directly by you or entered by authorised management staff from your tenancy application, identity document or tenancy agreement. Meter details and water usage come from the meter platform, and payment confirmations come from Safaricom. We do not collect your M-Pesa PIN or bank/card security credentials.</p>
     <p>The first time you pay, we save the phone number you used and offer it again next time so you do not have to retype it.</p>
@@ -73,21 +74,27 @@
     <h2>4. Who we share it with</h2>
     <p>We share data only where the service needs it:</p>
     <ul>
-      <li><strong>Safaricom PLC (M-Pesa).</strong> Receives your phone number, the amount and your meter number as the payment reference, so it can send the prompt and take payment.</li>
-      <li><strong>The meter platform provider (the Hydro IoT water-meter platform).</strong> Receives your meter number and the amount paid so it can generate your token. It also holds the meter records and recharge history.</li>
-      <li><strong>Our hosting providers.</strong> Render runs our backend and database. Vercel serves the website pages.</li>
-      <li><strong>Google Fonts.</strong> Your browser downloads the portal's typefaces from Google, so Google receives your IP address and browser details as part of that request.</li>
-      <li><strong>Management and the developer.</strong> Authorised management staff and Webazi Digital Solutions can see account and payment records to run and support the portal.</li>
-      <li><strong>Authorities.</strong> Only where the law requires it, for example a court order.</li>
+      <li><strong>Safaricom PLC (M-Pesa).</strong> Receives the payer's phone number, payment amount and the payment reference generated for that transaction. For the water STK flow, the account reference is a random payment reference, not your meter number. Safaricom processes the payment and sends payment status and receipt details.</li>
+      <li><strong>The Hydro IoT meter platform provider.</strong> Receives the meter number and recharge amount needed to issue water credit and maintains meter and recharge records. The Hydro token is handled by the backend and is not sent to the customer browser until the completed transaction is shown to the tenant.</li>
+      <li><strong>Supabase.</strong> Provides the PostgreSQL database and private storage used for application records and tenancy-agreement files. Access is restricted through the backend and database security controls.</li>
+      <li><strong>Render and Vercel.</strong> Render hosts the backend API and application services; Vercel serves the customer and administration web pages. Hosting providers may process technical logs and data needed to operate the service.</li>
+      <li><strong>OpenSMS.</strong> Where SMS reminders or notices are enabled, OpenSMS receives the recipient's phone number and message content. Messages may include the tenant's name, unit, amount due and payment reference.</li>
+      <li><strong>Backblaze.</strong> Encrypted backup archives may be replicated to Backblaze for disaster recovery. Backup copies are access-controlled and encrypted before transfer.</li>
+      <li><strong>GitHub Actions.</strong> Automated backup and deployment workflows may process encrypted database backup files and technical build/test data. Production secrets are supplied through protected repository secrets and are not intended to be included in source code.</li>
+      <li><strong>Webazi Digital Solutions.</strong> Acts as the appointed technical service provider/data processor under Mauriskade's instructions. The shared Webazi Daraja gateway may route M-Pesa callback data to the Mauriskade API for payment reconciliation; Webazi does not use the data for its own marketing.</li>
+      <li><strong>Google Fonts.</strong> If the browser loads the portal's typefaces from Google, Google receives the browser's IP address and technical request details.</li>
+      <li><strong>Authorities.</strong> Data may be disclosed where required by law or a lawful order.</li>
     </ul>
 
-    <h2>5. Data stored outside Kenya</h2>
-    <p>Our hosting providers may keep data on servers outside Kenya. Where that happens, we rely on providers that apply security safeguards, as the Data Protection Act, 2019 requires for transfers abroad.</p>
+    <h2>5. Data stored or processed outside Kenya</h2>
+    <p>Some infrastructure providers, including Supabase, Render, Vercel, GitHub and Backblaze, may process or store information outside Kenya depending on the service, account configuration and selected region. Mauriskade must record the actual service region, data categories and transfer safeguard or other lawful ground relied on under the Data Protection Act, 2019. The provider regions and transfer mechanisms have not been independently verified by this code review.</p>
 
     <h2>6. How long we keep it</h2>
     <ul>
       <li><strong>Sign-in sessions</strong> expire after 7 days, or when you sign out, and expired sessions are deleted.</li>
-      <li><strong>Payment records</strong> are kept for as long as we need them for accounting, tax and dispute purposes, which is generally at least five years.</li>
+      <li><strong>Rent, deposit, water and other payment records</strong> are retained for the applicable accounting, tax, contractual and dispute-resolution period. They are not deleted while a genuine legal, accounting or payment-reconciliation hold remains in place.</li>
+      <li><strong>Audit trails, security events and communication logs</strong> are retained only for the period needed to investigate access, administer the tenancy, evidence decisions and meet legal obligations. They should be reviewed periodically and deleted or anonymised when the approved retention period expires.</li>
+      <li><strong>Encrypted backups</strong> follow the configured backup schedule (currently documented as a 90-day backup-retention window) and are then expired through the backup-retention process. Restored copies must inherit the same access and retention protections.</li>
       <li><strong>Tenant identity and tenancy details</strong> are kept for the duration of the tenancy and for as long afterwards as reasonably necessary for lawful property-management, accounting, dispute-resolution and statutory record-keeping purposes. When the applicable retention period ends, details are securely deleted or anonymised unless the law requires continued retention.</li>
       <li><strong>Portal account details</strong> are kept while your account is active. When you move out, management can disable your login and will remove or anonymise details that are no longer required, subject to legal retention duties.</li>
     </ul>
@@ -99,7 +106,9 @@
       <li>Your sign-in cookie cannot be read by scripts on the page.</li>
       <li>You can only see top-ups and tokens for your own meter. Other tenants cannot view your identity-document details through the customer portal.</li>
       <li>Tenant identity and tenancy records are restricted to authorised management users and approved service providers acting on management instructions.</li>
-      <li>Access to the admin area is restricted to authorised management accounts.</li>
+      <li>Access to the admin area is restricted to named staff accounts. Named owner accounts use an authenticator-app one-time code (TOTP); shared owner-key access can be disabled after owner-account setup.</li>
+      <li>National ID numbers are encrypted using authenticated application-level encryption. Routine lists return only a masked value; a full value is available only to an owner account and the reveal is audited.</li>
+      <li>Personal-data views and exports are recorded in an access audit log. Tenant data exports and privacy requests are available through the authenticated tenant portal.</li>
     </ul>
     <p>No system is perfectly secure. Please keep your password private, treat your token like cash, and sign out on shared phones. If you think someone else has your password, tell management so they can reset it.</p>
 
@@ -115,13 +124,19 @@
       <li>object to or ask us to limit how we use your data, and</li>
       <li>receive your data in a common format.</li>
     </ul>
-    <p>To use any of these rights, contact <span data-contact>the Mauriskade Apartments management office</span>. We may need to confirm who you are first, and we will reply within the time the law allows.</p>
+    <p>To use any of these rights, submit a privacy request in your authenticated tenant account or contact <span data-contact>the Mauriskade Apartments management office</span>. The portal supports access, export, correction, restriction and erasure requests. Management verifies the requester, records a decision and response, and checks legal/accounting holds before completing any change. We may need to confirm who you are first, and we will reply within the time the law allows.</p>
     <p>If you are not happy with how we handle your data, you can complain to the Office of the Data Protection Commissioner of Kenya at <a href="https://www.odpc.go.ke" rel="noopener">www.odpc.go.ke</a>.</p>
 
-    <h2>10. Children</h2>
+    <h2>10. Data requests and deletion</h2>
+    <p>To request a copy of your information, correction, restriction or deletion, use the privacy-request area in your authenticated tenant account or contact the Mauriskade management office using the contact details shown on this policy page. Management verifies the requester's identity, records the request and date, assesses any lawful reason to retain particular records, and responds within the statutory period. Where information must remain for accounting, tenancy, dispute or legal purposes, management should explain the limitation and restrict use to that purpose where appropriate. Deletion from the live database does not by itself remove information already present in encrypted backups; expired backup copies are removed through the backup-retention cycle.</p>
+
+    <h2>11. Security incidents and data breaches</h2>
+    <p>Mauriskade and its service providers must follow an incident-response process to contain suspected unauthorised access, preserve relevant evidence, assess affected data and notify the appropriate parties and the Office of the Data Protection Commissioner within the time limits required by the Data Protection Act, 2019 and applicable regulations. Tenants will be informed where notification is required by law.</p>
+
+    <h2>12. Children</h2>
     <p>This portal is for adult residents. It is not meant for anyone under 18, and we do not knowingly collect their data.</p>
 
-    <h2>11. Changes to this policy</h2>
+    <h2>13. Changes to this policy</h2>
     <p>If we change how we use your data, we will update this page and the date at the top. If the change is significant, we will also tell residents through the portal or management.</p>
 
     <div class="foot">

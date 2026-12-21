@@ -153,7 +153,7 @@ CREATE TABLE IF NOT EXISTS public.rent_leases (
  created_at timestamptz NOT NULL DEFAULT now(),
  updated_at timestamptz NOT NULL DEFAULT now()
 );
-ALTER TABLE public.rent_leases ADD COLUMN IF NOT EXISTS national_id_number text;
+ALTER TABLE public.rent_leases ADD COLUMN IF NOT EXISTS national_id_ciphertext text;
 CREATE INDEX IF NOT EXISTS rent_leases_meter_idx ON public.rent_leases(meter_code,status);
 CREATE INDEX IF NOT EXISTS rent_leases_ref_idx ON public.rent_leases(rent_account_ref);
 CREATE TABLE IF NOT EXISTS public.rent_charges (
@@ -369,21 +369,34 @@ CREATE TABLE IF NOT EXISTS public.admin_staff (
  username text NOT NULL UNIQUE,
  display_name text NOT NULL,
  password_hash text NOT NULL,
- role text NOT NULL CHECK(role IN ('manager','finance','caretaker')),
+ role text NOT NULL CHECK(role IN ('owner','manager','finance','caretaker')),
  active boolean NOT NULL DEFAULT true,
  must_change_password boolean NOT NULL DEFAULT true,
  created_by text,
  created_at timestamptz NOT NULL DEFAULT now(),
  updated_at timestamptz NOT NULL DEFAULT now(),
- last_login_at timestamptz
+ last_login_at timestamptz,
+ failed_attempts integer NOT NULL DEFAULT 0,
+ locked_until timestamptz,
+ totp_secret_ciphertext text,
+ totp_pending_ciphertext text,
+ totp_enabled boolean NOT NULL DEFAULT false
 );
 CREATE TABLE IF NOT EXISTS public.admin_staff_sessions (
  token_hash text PRIMARY KEY,
  staff_id uuid NOT NULL REFERENCES public.admin_staff(id) ON DELETE CASCADE,
  expires_at timestamptz NOT NULL,
  created_at timestamptz NOT NULL DEFAULT now(),
- last_seen_at timestamptz NOT NULL DEFAULT now()
+ last_seen_at timestamptz NOT NULL DEFAULT now(),
+ mfa_verified boolean NOT NULL DEFAULT false
 );
+ALTER TABLE public.admin_staff ADD COLUMN IF NOT EXISTS totp_secret_ciphertext text;
+ALTER TABLE public.admin_staff ADD COLUMN IF NOT EXISTS totp_pending_ciphertext text;
+ALTER TABLE public.admin_staff ADD COLUMN IF NOT EXISTS totp_enabled boolean NOT NULL DEFAULT false;
+ALTER TABLE public.admin_staff ADD COLUMN IF NOT EXISTS totp_last_counter bigint;
+ALTER TABLE public.admin_staff_sessions ADD COLUMN IF NOT EXISTS mfa_verified boolean NOT NULL DEFAULT false;
+ALTER TABLE public.admin_staff DROP CONSTRAINT IF EXISTS admin_staff_role_check;
+ALTER TABLE public.admin_staff ADD CONSTRAINT admin_staff_role_check CHECK(role IN ('owner','manager','finance','caretaker'));
 CREATE INDEX IF NOT EXISTS admin_staff_sessions_expiry_idx ON public.admin_staff_sessions(expires_at);
 ALTER TABLE public.admin_actions ADD COLUMN IF NOT EXISTS actor_id text;
 ALTER TABLE public.admin_actions ADD COLUMN IF NOT EXISTS actor_name text;
@@ -418,6 +431,8 @@ CREATE TABLE IF NOT EXISTS public.rent_approvals (
  created_at timestamptz NOT NULL DEFAULT now(),
  decided_at timestamptz
 );
+ALTER TABLE public.rent_approvals DROP CONSTRAINT IF EXISTS rent_approvals_independent_approver_check;
+ALTER TABLE public.rent_approvals ADD CONSTRAINT rent_approvals_independent_approver_check CHECK(decided_by IS NULL OR decided_by <> requested_by) NOT VALID;
 CREATE INDEX IF NOT EXISTS rent_approvals_status_idx ON public.rent_approvals(status,created_at DESC);
 
 -- Approved rent waivers are first-class ledger events linked to their
@@ -885,3 +900,31 @@ CREATE TABLE IF NOT EXISTS public.admin_staff_property_assignments (
 );
 ALTER TABLE public.admin_staff_property_assignments ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON public.admin_staff_property_assignments FROM anon, authenticated;
+
+
+-- Data-subject requests are tracked separately from financial approvals.
+CREATE TABLE IF NOT EXISTS public.privacy_requests (
+ id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+ user_id uuid NOT NULL REFERENCES public.users(id) ON DELETE CASCADE,
+ lease_id uuid REFERENCES public.rent_leases(id) ON DELETE SET NULL,
+ request_type text NOT NULL CHECK(request_type IN ('access','export','correction','erasure','restriction')),
+ details text, status text NOT NULL DEFAULT 'submitted' CHECK(status IN ('submitted','identity_check','in_review','approved','rejected','completed')),
+ response_note text, requested_at timestamptz NOT NULL DEFAULT now(), reviewed_by text, reviewed_at timestamptz, completed_at timestamptz,
+ created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS privacy_requests_status_idx ON public.privacy_requests(status,requested_at DESC);
+CREATE INDEX IF NOT EXISTS privacy_requests_user_idx ON public.privacy_requests(user_id,requested_at DESC);
+ALTER TABLE public.privacy_requests ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON public.privacy_requests FROM PUBLIC, anon, authenticated;
+
+CREATE TABLE IF NOT EXISTS public.privacy_retention_policies (
+ data_category text PRIMARY KEY, retention_days integer NOT NULL CHECK(retention_days BETWEEN 30 AND 36500),
+ action text NOT NULL CHECK(action IN ('delete','anonymise','review')), enabled boolean NOT NULL DEFAULT false,
+ updated_by text, updated_at timestamptz NOT NULL DEFAULT now()
+);
+INSERT INTO public.privacy_retention_policies(data_category,retention_days,action,enabled) VALUES
+ ('expired_staff_sessions',90,'delete',true),('failed_auth_audit',365,'delete',false),
+ ('ended_tenancy_national_id',2555,'delete',false),('ended_tenancy_contact_details',2555,'anonymise',false)
+ON CONFLICT(data_category) DO NOTHING;
+ALTER TABLE public.privacy_retention_policies ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON public.privacy_retention_policies FROM PUBLIC, anon, authenticated;

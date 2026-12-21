@@ -3,6 +3,9 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+process.env.NATIONAL_ID_ENCRYPTION_KEY=process.env.NATIONAL_ID_ENCRYPTION_KEY||Buffer.alloc(32,7).toString('base64');
+const { decryptNationalId, encryptNationalId } = require('../data-protection');
+const { run:runDataRetention } = require('../scripts/run-data-retention');
 const { PGlite } = require('@electric-sql/pglite');
 const { registerRentWorkflowRoutes, runRentAutomation, parseCsv, csvDate } = require('../rent-workflows');
 const { createReceipt, generateCharges, registerRentRoutes } = require('../rent');
@@ -29,7 +32,7 @@ async function fixture(env = {}) {
   };
   registerRentWorkflowRoutes({ app, pool, env });
   const registerCoreRentRoutes=()=>registerRentRoutes({app,pool,requireUser:(_req,_res,next)=>next(),requireReady:(_req,_res,next)=>next(),normPhone:()=>null,darajaPost:async()=>({}),payLimit:null,mpesaShortcode:'000000',callbackBaseUrl:'https://example.invalid',callbackSecret:'test'});
-  async function call(method, url, body = {}, role = 'manager', id = 'manager-1', headers = {}, assignedPropertyIds = []) {
+  async function call(method, url, body = {}, role = 'manager', id = 'manager-1', headers = {}, assignedPropertyIds = [], user = null) {
     const [pathname, search=''] = url.split('?');
     const query = Object.fromEntries(new URLSearchParams(search));
     const found = Object.entries(routes).find(([key]) => {
@@ -40,7 +43,7 @@ async function fixture(env = {}) {
     assert.ok(found, `Route not registered: ${method} ${url}`);
     const pattern = found[0].split(' ')[1], actual = pathname.split('/'), params = {};
     pattern.split('/').forEach((part, i) => { if (part.startsWith(':')) params[part.slice(1)] = actual[i]; });
-    const req = { body, params, query, adminActor: { id, username: id, displayName: id, role, source: 'staff_session', assignedPropertyIds }, get: name => headers[String(name).toLowerCase()] || '' };
+    const req = { body, params, query, user, adminActor: { id, username: id, displayName: id, role, source: 'staff_session', assignedPropertyIds }, get: name => headers[String(name).toLowerCase()] || '' };
     const res = {
       statusCode: 200, body: null, headers: {},
       status(n) { this.statusCode = n; return this; },
@@ -61,6 +64,10 @@ async function fixture(env = {}) {
   return { db, pool, query, call, lease, registerCoreRentRoutes, close: () => db.close() };
 }
 
+test('data-protection database migration is safe to apply after the current schema',async()=>{
+ const f=await fixture();try{const migration=fs.readFileSync(path.join(__dirname,'..','migrations','20261222_data_protection_controls.sql'),'utf8');await f.db.exec(migration);const policies=(await f.query('SELECT count(*)::int n FROM privacy_retention_policies',[])).rows[0].n;assert.equal(policies,4);const columns=(await f.query("SELECT count(*)::int n FROM information_schema.columns WHERE table_schema='public' AND table_name='admin_staff' AND column_name='totp_enabled'",[])).rows[0].n;assert.equal(columns,1);}finally{await f.close();}
+});
+
 test('CSV statement parser handles quoted fields and rejects malformed dates', () => {
   const rows = parseCsv('date,amount,reference,description\n2026-11-28,1500,ABC-1,"Rent, unit A1"\n2026-11-29,2500,ABC-2,"Quoted ""receipt"""');
   assert.equal(rows.length, 3);
@@ -69,6 +76,46 @@ test('CSV statement parser handles quoted fields and rejects malformed dates', (
   assert.equal(csvDate('28/11/2026'), '2026-11-28');
   assert.equal(csvDate('2026-02-31'), null);
   assert.throws(() => parseCsv('a,b\n"unclosed,1'), /unclosed/);
+});
+
+test('tenant data export and privacy requests are authenticated, tracked and reviewed by owner', async()=>{
+ const f=await fixture();
+ try{
+  f.registerCoreRentRoutes();
+  const l=await f.lease();
+  await f.query('UPDATE rent_leases SET national_id_ciphertext=$2 WHERE id=$1',[l.id,encryptNationalId('87654321')]);
+  const user=(await f.query("INSERT INTO users(meter_code,rent_lease_id,username,password_hash) VALUES($1,$2,'tenant.privacy','scrypt$test$hash') RETURNING id",[l.meter_code,l.id])).rows[0];
+  const tenant={id:user.id,rent_lease_id:l.id};
+  let r=await f.call('POST','/api/me/privacy-requests',{requestType:'export',details:'Please provide a copy of my rent and tenancy data.'},'manager','manager-1',{},[],tenant);
+  assert.equal(r.statusCode,201);const requestId=r.body.request.id;
+  r=await f.call('GET','/api/me/privacy-export',{},'manager','manager-1',{},[],tenant);
+  assert.equal(r.statusCode,200);assert.equal(r.body.data.profile.id,l.id);assert.equal(r.body.data.profile.national_id,'87654321');assert.equal(JSON.stringify(r.body).includes('national_id_ciphertext'),false);
+  r=await f.call('GET','/api/admin/rent/privacy-requests',{},'manager','manager-1');assert.equal(r.statusCode,403);
+  r=await f.call('POST',`/api/admin/rent/privacy-requests/${requestId}/decision`,{status:'approved',note:'Identity matched to the tenant account records.'},'owner','owner-1');assert.equal(r.statusCode,200);
+  r=await f.call('GET',`/api/admin/rent/privacy-requests/${requestId}/export`,{},'owner','owner-1');assert.equal(r.statusCode,200);assert.equal(r.body.data.profile.id,l.id);
+  const audit=(await f.query("SELECT count(*)::int n FROM admin_actions WHERE action IN ('TENANT_PRIVACY_REQUEST_SUBMITTED','TENANT_PERSONAL_DATA_EXPORTED','ADMIN_TENANT_PERSONAL_DATA_EXPORTED','PRIVACY_REQUEST_DECIDED')",[])).rows[0].n;assert.equal(audit,4);
+ }finally{await f.close();}
+});
+
+test('scheduled retention job deletes only enabled expired-session records by default',async()=>{
+ const f=await fixture();try{const l=await f.lease();const user=(await f.query("INSERT INTO users(meter_code,rent_lease_id,username,password_hash) VALUES($1,$2,'tenant.retention','scrypt$test$hash') RETURNING id",[l.meter_code,l.id])).rows[0];const staff=(await f.query("INSERT INTO admin_staff(username,display_name,password_hash,role,created_by,must_change_password) VALUES('retention.owner','Retention Owner','hash','owner','test',false) RETURNING id",[])).rows[0];await f.query("INSERT INTO sessions(token_hash,user_id,expires_at) VALUES('expired-tenant-session',$1,now()-interval '100 days')",[user.id]);await f.query("INSERT INTO admin_staff_sessions(token_hash,staff_id,expires_at) VALUES('expired-staff-session',$1,now()-interval '100 days')",[staff.id]);await f.query("UPDATE rent_leases SET status='ended',end_date='2010-01-01',national_id_ciphertext=$2 WHERE id=$1",[l.id,encryptNationalId('87654321')]);const result=await runDataRetention(f.db);assert.equal(result.results.expired_staff_sessions,2);assert.equal((await f.query("SELECT count(*)::int n FROM sessions WHERE token_hash='expired-tenant-session'",[])).rows[0].n,0);assert.equal((await f.query("SELECT count(*)::int n FROM admin_staff_sessions WHERE token_hash='expired-staff-session'",[])).rows[0].n,0);assert.notEqual((await f.query('SELECT national_id_ciphertext FROM rent_leases WHERE id=$1',[l.id])).rows[0].national_id_ciphertext,null);assert.equal((await f.query("SELECT count(*)::int n FROM admin_actions WHERE action='AUTOMATED_DATA_RETENTION_RUN'",[])).rows[0].n,1);}finally{await f.close();}
+});
+
+test('owner can configure retention policies only with a recorded approval reason',async()=>{
+ const f=await fixture();try{f.registerCoreRentRoutes();let r=await f.call('GET','/api/admin/rent/privacy-retention-policies',{},'manager','manager-1');assert.equal(r.statusCode,403);r=await f.call('GET','/api/admin/rent/privacy-retention-policies',{},'owner','owner-1');assert.equal(r.statusCode,200);const national=r.body.items.find(x=>x.data_category==='ended_tenancy_national_id');assert.equal(national.enabled,false);r=await f.call('PATCH','/api/admin/rent/privacy-retention-policies/ended_tenancy_national_id',{retentionDays:3650,enabled:true,reason:'Approved by the controller after legal retention review.'},'owner','owner-1');assert.equal(r.statusCode,200);assert.equal(r.body.policy.enabled,true);assert.equal(r.body.policy.retention_days,3650);}finally{await f.close();}
+});
+
+test('approved eligible erasure removes direct identifiers and portal access but preserves ledgers',async()=>{
+ const f=await fixture();try{f.registerCoreRentRoutes();const l=await f.lease();await f.query("UPDATE rent_leases SET status='ended',end_date='2010-01-01',national_id_ciphertext=$2,tenant_email='tenant@example.com',tenant_phone='254700000001' WHERE id=$1",[l.id,encryptNationalId('12345678')]);await f.query("UPDATE privacy_retention_policies SET enabled=true,retention_days=30 WHERE data_category IN ('ended_tenancy_national_id','ended_tenancy_contact_details')",[]);const user=(await f.query("INSERT INTO users(meter_code,rent_lease_id,username,password_hash) VALUES($1,$2,'tenant.erase.ok','scrypt$test$hash') RETURNING id",[l.meter_code,l.id])).rows[0];await f.query("INSERT INTO sessions(token_hash,user_id,expires_at) VALUES('erase-session',$1,now()+interval '1 day')",[user.id]);await f.query("INSERT INTO rent_charges(lease_id,period_start,period_end,due_date,amount) VALUES($1,'2010-01-01','2010-01-31','2010-01-01',5000)",[l.id]);await f.query("INSERT INTO rent_communication_log(lease_id,channel,recipient,message,status) VALUES($1,'sms','254700000001','Your rent is due','sent')",[l.id]);const request=(await f.query("INSERT INTO privacy_requests(user_id,lease_id,request_type,status) VALUES($1,$2,'erasure','approved') RETURNING id",[user.id,l.id])).rows[0];const r=await f.call('POST',`/api/admin/rent/privacy-requests/${request.id}/complete-erasure`,{},'owner','owner-1');assert.equal(r.statusCode,200,JSON.stringify(r.body));assert.equal(r.body.financialRecordsPreserved,true);const erased=(await f.query('SELECT tenant_name,national_id_ciphertext,tenant_phone,tenant_email FROM rent_leases WHERE id=$1',[l.id])).rows[0];assert.equal(erased.tenant_name,'Former tenant');assert.equal(erased.national_id_ciphertext,null);assert.equal(erased.tenant_phone,null);assert.equal(erased.tenant_email,null);const account=(await f.query('SELECT disabled,username FROM users WHERE id=$1',[user.id])).rows[0];assert.equal(account.disabled,true);assert.match(account.username,/^erased-/);assert.equal((await f.query("SELECT count(*)::int n FROM sessions WHERE user_id=$1",[user.id])).rows[0].n,0);assert.equal((await f.query('SELECT count(*)::int n FROM rent_charges WHERE lease_id=$1',[l.id])).rows[0].n,1);assert.equal((await f.query('SELECT recipient,message FROM rent_communication_log WHERE lease_id=$1',[l.id])).rows[0].recipient,null);assert.equal((await f.query("SELECT status FROM privacy_requests WHERE id=$1",[request.id])).rows[0].status,'completed');}finally{await f.close();}
+});
+
+test('erasure completion cannot delete an active tenancy',async()=>{
+ const f=await fixture();
+ try{f.registerCoreRentRoutes();const l=await f.lease();const user=(await f.query("INSERT INTO users(meter_code,rent_lease_id,username,password_hash) VALUES($1,$2,'tenant.erase','scrypt$test$hash') RETURNING id",[l.meter_code,l.id])).rows[0];const request=(await f.query("INSERT INTO privacy_requests(user_id,lease_id,request_type,status) VALUES($1,$2,'erasure','approved') RETURNING id",[user.id,l.id])).rows[0];const r=await f.call('POST',`/api/admin/rent/privacy-requests/${request.id}/complete-erasure`,{},'owner','owner-1');assert.equal(r.statusCode,409);assert.match(r.body.message,/not eligible/);assert.equal((await f.query('SELECT tenant_name FROM rent_leases WHERE id=$1',[l.id])).rows[0].tenant_name,'Test Tenant');}finally{await f.close();}
+});
+
+test('database rejects a financial approval decided by its own requester',async()=>{
+ const f=await fixture();try{const l=await f.lease();await assert.rejects(()=>f.query("INSERT INTO rent_approvals(action_type,lease_id,payload,reason,requested_by,requested_by_name,requested_by_role,status,decided_by,decided_by_name,decided_by_role,decided_at) VALUES('rent_waiver',$1,'{}','test reason','same-actor','Requester','manager','approved','same-actor','Requester','manager',now())",[l.id]),/rent_approvals_independent_approver_check/);}finally{await f.close();}
 });
 
 test('deposit refunds require independent approval and actual payment reference', async () => {
@@ -558,7 +605,10 @@ test('tenancy creation inherits the registered unit meter when the form omits it
     },'manager','unit-meter-manager');
     assert.equal(r.statusCode,200,JSON.stringify(r.body));
     assert.equal(r.body.lease.meter_code,'UNIT-METER-7');
-    assert.equal(r.body.lease.national_id_number,'12345678');
+    assert.equal(r.body.lease.national_id_masked,'•••••678');
+    assert.equal(r.body.lease.national_id_ciphertext,undefined);
+    const encryptedId=(await f.query('SELECT national_id_ciphertext FROM rent_leases WHERE id=$1',[r.body.lease.id])).rows[0].national_id_ciphertext;
+    assert.equal(decryptNationalId(encryptedId),'12345678');
     assert.equal(r.body.temporaryCredentials.username,'RENT-UNIT07');
     const user=(await f.query("SELECT meter_code,rent_lease_id,disabled FROM users WHERE username='RENT-UNIT07'",[])).rows[0];
     assert.equal(user.meter_code,'UNIT-METER-7');
@@ -673,7 +723,9 @@ test('finance staff cannot edit notification templates or access SMS test contro
  assert.equal(staffRouteAllowed('finance','POST','/rent/notifications/test'),false);
  assert.equal(staffRouteAllowed('manager','PATCH','/rent/notifications/templates/before_due/sms'),true);
  assert.equal(staffRouteAllowed('manager','POST','/rent/notifications/test'),false);
- assert.equal(staffRouteAllowed('owner','POST','/rent/notifications/test'),false);
+ assert.equal(staffRouteAllowed('owner','POST','/rent/notifications/test'),true);
+ assert.equal(staffRouteAllowed('owner','GET','/staff'),true);
+ assert.equal(staffRouteAllowed('owner','POST','/staff/mfa/setup'),true);
 });
 
 test('manager cannot access finance-only payment, reconciliation, receipt or reporting routes', () => {
