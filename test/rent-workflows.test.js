@@ -726,6 +726,14 @@ test('finance staff cannot edit notification templates or access SMS test contro
  assert.equal(staffRouteAllowed('owner','POST','/rent/notifications/test'),true);
  assert.equal(staffRouteAllowed('owner','GET','/staff'),true);
  assert.equal(staffRouteAllowed('owner','POST','/staff/mfa/setup'),true);
+ assert.equal(staffRouteAllowed('owner','GET','/tenant-accounts'),true);
+ assert.equal(staffRouteAllowed('owner','POST','/tenant-accounts/leases/lease-1/create'),true);
+ assert.equal(staffRouteAllowed('owner','POST','/tenant-accounts/user-1/reset'),true);
+ assert.equal(staffRouteAllowed('owner','POST','/tenant-accounts/user-1/disable'),true);
+ assert.equal(staffRouteAllowed('owner','POST','/meters/sync'),true);
+ assert.equal(staffRouteAllowed('owner','POST','/logins/create'),true);
+ assert.equal(staffRouteAllowed('manager','GET','/tenant-accounts'),false);
+ assert.equal(staffRouteAllowed('caretaker','POST','/tenant-accounts/user-1/reset'),false);
 });
 
 test('manager cannot access finance-only payment, reconciliation, receipt or reporting routes', () => {
