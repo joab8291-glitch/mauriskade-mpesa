@@ -97,6 +97,10 @@ button.danger{color:var(--red);background:var(--red-50);border:1.5px solid #f6cd
 #rentLeaseForm .tenancy-form-section .wide{grid-column:1/-1}
 #rentLeaseForm .form-hint{grid-column:1/-1;margin:-4px 0 0;color:var(--muted);font-size:.85rem}
 #rentLeaseForm>button,#rentFormMsg{width:100%}
+.tenancy-legal-links{display:flex;align-items:center;flex-wrap:wrap;gap:8px 16px;padding:14px 16px;border:1px solid #cfe2ea;border-radius:12px;background:#f0f8fb;color:#294b60;font-size:.88rem}
+.tenancy-legal-links span{width:100%;font-weight:700}
+.tenancy-legal-links a{display:inline-flex;align-items:center;min-height:36px;padding:6px 12px;border:1px solid #b8d4df;border-radius:8px;background:#fff;color:#075d7a;font-weight:700;text-decoration:none}
+.tenancy-legal-links a:hover,.tenancy-legal-links a:focus-visible{background:#e4f3f8;text-decoration:underline;outline:2px solid #1596b5;outline-offset:2px}
 @media(max-width:600px){#rentLeaseForm .tenancy-form-section{grid-template-columns:1fr;padding:13px}#rentLeaseForm .tenancy-form-section h4,#rentLeaseForm .tenancy-form-section .wide,#rentLeaseForm .form-hint{grid-column:auto}}
 .row-actions{display:flex;gap:6px;flex-wrap:wrap}
 .row-actions button{min-height:36px;padding:6px 11px;font-size:.82rem}
@@ -1029,6 +1033,7 @@ body{background:var(--mk-bg);color:var(--mk-navy)}
           <section class="tenancy-form-section" aria-labelledby="tenancy-tenant-heading">
             <h4 id="tenancy-tenant-heading">2. Tenant details</h4>
             <label>Tenant full name <input id="rentTenant" required maxlength="100" autocomplete="name"></label>
+            <label>National ID number <input id="rentTenantIdNumber" type="text" inputmode="numeric" autocomplete="off" maxlength="12" minlength="6" pattern="[0-9]{6,12}" placeholder="Enter 6–12 digit ID number" required></label>
             <label>Tenant phone number <input id="rentTenantPhone" type="tel" inputmode="tel" maxlength="16" placeholder="07… or 2547…" autocomplete="tel" required></label>
             <p class="form-hint">A valid Kenyan mobile number is required for SMS reminders.</p>
           </section>
@@ -1046,7 +1051,13 @@ body{background:var(--mk-bg);color:var(--mk-navy)}
             <label>Rent due day (1–28) <input id="rentDueDay" type="number" min="1" max="28" value="1" required></label>
             <label class="wide">Security deposit (KSh) <input id="rentSecurityDeposit" type="number" min="0" step="1" value="0" required></label>
           </section>
-          <button type="submit">Create tenancy & generate rent schedule</button>
+          <div class="tenancy-legal-links" aria-label="Legal and privacy information">
+            <span>Tenant information and data protection:</span>
+            <a href="/privacy" target="_blank" rel="noopener">Privacy Policy</a>
+            <a href="/terms" target="_blank" rel="noopener">Terms &amp; Conditions</a>
+            <a href="/copyright" target="_blank" rel="noopener">Copyright</a>
+          </div>
+          <button type="submit">Create tenancy &amp; generate rent schedule</button>
           <p id="rentFormMsg" class="muted small" role="status" aria-live="polite"></p>
         </form>
       </div>
@@ -1285,7 +1296,7 @@ $('#rentPaymentReportRows').addEventListener('click',async e=>{const b=e.target.
 $('#rentRefresh').addEventListener('click',()=>loadRent().then(()=>say('Rent records refreshed.')).catch(e=>say(e.message,true)));
 
 $('#rentPropertyUnit').addEventListener('change',()=>{const o=$('#rentPropertyUnit').selectedOptions[0];if(!o||!o.value)return;$('#rentUnit').value=o.dataset.label||$('#rentUnit').value;$('#rentMeter').value=o.dataset.meter||'';});$('#rentRef').addEventListener('blur',()=>{$('#rentRef').value=$('#rentRef').value.trim().toUpperCase().replace(/_/g,'-').replace(/\s+/g,'');});
-$('#rentLeaseForm').addEventListener('submit',async e=>{e.preventDefault();const b=$('#rentFormMsg');b.textContent='Creating tenancy…';try{const created=await post('/api/admin/rent/leases',{propertyUnitId:$('#rentPropertyUnit').value,meterCode:$('#rentMeter').value||null,tenantName:$('#rentTenant').value,tenantPhone:$('#rentTenantPhone').value,tenantEmail:null,securityDeposit:Number($('#rentSecurityDeposit').value||0),noticeDate:null,unitLabel:$('#rentUnit').value,rentAccountRef:$('#rentRef').value.trim().toUpperCase().replace(/_/g,'-'),rentAmount:Number($('#rentAmount').value),billingFrequency:$('#rentFrequency').value,startDate:$('#rentStart').value,endDate:null,dueDay:Number($('#rentDueDay').value),terms:''});e.target.reset();$('#rentDueDay').value='1';b.textContent='Tenancy created and rent schedule generated.'+(created.previousLoginDisabled?' Previous tenant login disabled.':'');if(created.temporaryCredentials)alert('Rent portal credentials for '+created.lease.tenant_name+':\nUsername: '+created.temporaryCredentials.username+'\nTemporary password: '+created.temporaryCredentials.password+'\n\nShare these securely. The tenant must change the password at first sign-in.');await loadRent();}catch(x){b.textContent=x.message}});
+$('#rentLeaseForm').addEventListener('submit',async e=>{e.preventDefault();const b=$('#rentFormMsg');b.textContent='Creating tenancy…';try{const created=await post('/api/admin/rent/leases',{propertyUnitId:$('#rentPropertyUnit').value,meterCode:$('#rentMeter').value||null,tenantName:$('#rentTenant').value,tenantIdNumber:$('#rentTenantIdNumber').value.trim(),tenantPhone:$('#rentTenantPhone').value,tenantEmail:null,securityDeposit:Number($('#rentSecurityDeposit').value||0),noticeDate:null,unitLabel:$('#rentUnit').value,rentAccountRef:$('#rentRef').value.trim().toUpperCase().replace(/_/g,'-'),rentAmount:Number($('#rentAmount').value),billingFrequency:$('#rentFrequency').value,startDate:$('#rentStart').value,endDate:null,dueDay:Number($('#rentDueDay').value),terms:''});e.target.reset();$('#rentDueDay').value='1';b.textContent='Tenancy created and rent schedule generated.'+(created.previousLoginDisabled?' Previous tenant login disabled.':'');if(created.temporaryCredentials)alert('Rent portal credentials for '+created.lease.tenant_name+':\nUsername: '+created.temporaryCredentials.username+'\nTemporary password: '+created.temporaryCredentials.password+'\n\nShare these securely. The tenant must change the password at first sign-in.');await loadRent();}catch(x){b.textContent=x.message}});
 $('#rentUnmatchedRows').addEventListener('click',async e=>{const b=e.target.closest('[data-reconcile]');if(!b)return;const id=b.dataset.reconcile,payment=(window.__rentUnmatchedPayments||[]).find(x=>x.id===id),ref=$('[data-rentref="'+id+'"]').value.trim();if(!ref)return say('Enter the tenant rent account reference.',true);try{const verificationNote=prompt('Confirm you checked the official Safaricom statement and enter the verification note:','Verified against Safaricom statement');if(!verificationNote||verificationNote.trim().length<5)return;const payload={rentAccountRef:ref,verificationNote};if(payment&&payment.method==='mpesa_stk'){payload.mpesaReceipt=prompt('Enter the exact M-Pesa receipt from the statement:','')||'';payload.verifiedAmount=Number(prompt('Enter the amount received (must equal KSh '+payment.amount+'):',payment.amount));}await post('/api/admin/rent/payments/'+id+'/reconcile',payload);say('Payment reconciled and allocated to rent.');await loadRent();}catch(x){say(x.message,true)}});
 $('#rentLeaseRows').addEventListener('click',e=>{const b=e.target.closest('[data-agreement]');if(!b)return;$('#agreementLease').value=b.dataset.agreement;loadAgreement().catch(x=>say(x.message,true));});
 $('#rentLeaseRows').addEventListener('click',async e=>{const b=e.target.closest('[data-edit-rent]');if(!b)return;
