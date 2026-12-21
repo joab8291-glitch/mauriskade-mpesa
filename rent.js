@@ -34,7 +34,10 @@ const tenantPassword = () => crypto.randomBytes(9).toString('base64url');
 const tenantPasswordHash = password => {const salt=crypto.randomBytes(16),hash=crypto.scryptSync(password,salt,64);return 'scrypt'+String.fromCharCode(36)+salt.toString('base64')+String.fromCharCode(36)+hash.toString('base64');};
 async function customerLease(pool,user){
  if(!user.rent_lease_id)return null;
- return (await pool.query("SELECT * FROM rent_leases WHERE id=$1 AND status='active' AND start_date<=$2::date AND (end_date IS NULL OR end_date>=$2::date)",[user.rent_lease_id,todayNairobi()])).rows[0]||null;
+ const lease=(await pool.query("SELECT * FROM rent_leases WHERE id=$1 AND status='active' AND start_date<=$2::date AND (end_date IS NULL OR end_date>=$2::date)",[user.rent_lease_id,todayNairobi()])).rows[0]||null;
+ // National ID is an admin-only identity field; never expose it in customer portal API payloads.
+ if(lease)delete lease.national_id_number;
+ return lease;
 }
 const wrap = fn => (req,res,next)=>Promise.resolve(fn(req,res,next)).catch(e=>{console.error('rent route',req.method,req.path,e.message);if(!res.headersSent)res.status(500).json({ok:false,message:'Rental service error. Please try again.'});});
 async function hasMpesaReceiptCollision(db,receipt,exclude={}){
@@ -481,9 +484,10 @@ function registerRentRoutes({app,pool,requireUser,requireReady,normPhone,darajaP
   const items=(await pool.query(sql,params)).rows;res.json({ok:true,items});
  }));
  app.post(admin+'/leases',wrap(async(req,res)=>{
-  const b=req.body||{},requestedMeter=String(b.meterCode||'').trim()||null,propertyUnitId=String(b.propertyUnitId||'').trim()||null,tenant=String(b.tenantName||'').trim(),unit=String(b.unitLabel||'').trim(),ref=String(b.rentAccountRef||'').trim().toUpperCase(),amount=Number(b.rentAmount),freq=String(b.billingFrequency||'monthly'),start=String(b.startDate||'').slice(0,10),end=b.endDate?String(b.endDate).slice(0,10):null,day=Number(b.dueDay||1),deposit=Number(b.securityDeposit||0),email=String(b.tenantEmail||'').trim().toLowerCase(),phoneInput=String(b.tenantPhone||'').trim();let meter=requestedMeter;
+  const b=req.body||{},requestedMeter=String(b.meterCode||'').trim()||null,propertyUnitId=String(b.propertyUnitId||'').trim()||null,tenant=String(b.tenantName||'').trim(),tenantIdNumber=String(b.tenantIdNumber||'').trim(),unit=String(b.unitLabel||'').trim(),ref=String(b.rentAccountRef||'').trim().toUpperCase(),amount=Number(b.rentAmount),freq=String(b.billingFrequency||'monthly'),start=String(b.startDate||'').slice(0,10),end=b.endDate?String(b.endDate).slice(0,10):null,day=Number(b.dueDay||1),deposit=Number(b.securityDeposit||0),email=String(b.tenantEmail||'').trim().toLowerCase(),phoneInput=String(b.tenantPhone||'').trim();let meter=requestedMeter;
   if(!propertyUnitId&&!meter)return res.status(400).json({ok:false,message:'Select a registered property unit or Hydro meter.'});
   if(!tenant)return res.status(400).json({ok:false,message:'Enter the tenant full name.'});
+  if(!/^[0-9]{6,12}$/.test(tenantIdNumber))return res.status(400).json({ok:false,message:'Enter a valid national ID number (6 to 12 digits).'});
   if(!unit)return res.status(400).json({ok:false,message:'Enter the unit or flat number.'});
   if(!validRentReference(ref))return res.status(400).json({ok:false,message:'Use a rent reference in the format RENT-ROOM1 (hyphen, no spaces).'});
   if(!Number.isSafeInteger(amount)||amount<1)return res.status(400).json({ok:false,message:'Enter the rent as a whole amount greater than KSh 0.'});
@@ -510,7 +514,7 @@ function registerRentRoutes({app,pool,requireUser,requireReady,normPhone,darajaP
    if(unitId){await client.query("UPDATE rent_leases SET status='ended',updated_at=now() WHERE property_unit_id=$1 AND status='active' AND end_date<$2::date",[unitId,todayNairobi()]);if((await client.query("SELECT 1 FROM rent_leases WHERE property_unit_id=$1 AND status='active' AND (end_date IS NULL OR end_date>=$2::date)",[unitId,todayNairobi()])).rowCount){await client.query('ROLLBACK');return res.status(409).json({ok:false,message:'This property unit already has an active tenancy. End or transfer the current tenancy first.'});}}
    if((await client.query('SELECT 1 FROM rent_leases WHERE rent_account_ref=$1',[ref])).rowCount){await client.query('ROLLBACK');return res.status(409).json({ok:false,message:'Rent account reference has already been used by a current or former tenancy. Use a new reference.'});}
    if(meter)await client.query('UPDATE meters SET rent_account_ref=$2,tenant_name=$3,flat=$4,tenant_email=$5 WHERE meter_code=$1',[meter,ref,tenant,unit,email||null]);
-   l=(await client.query(`INSERT INTO rent_leases(meter_code,tenant_name,unit_label,rent_account_ref,rent_amount,billing_frequency,start_date,end_date,due_day,agreement_terms,security_deposit,tenant_email,tenant_phone,property_unit_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) RETURNING *`,[meter,tenant,unit,ref,amount,freq,start,end,day,termsSnapshot,deposit,email||null,phone,unitId])).rows[0];
+   l=(await client.query(`INSERT INTO rent_leases(meter_code,tenant_name,national_id_number,unit_label,rent_account_ref,rent_amount,billing_frequency,start_date,end_date,due_day,agreement_terms,security_deposit,tenant_email,tenant_phone,property_unit_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15) RETURNING *`,[meter,tenant,tenantIdNumber,unit,ref,amount,freq,start,end,day,termsSnapshot,deposit,email||null,phone,unitId])).rows[0];
    if(meter){
     const collision=(await client.query('SELECT id FROM users WHERE username=$1 AND meter_code IS DISTINCT FROM $2',[ref,meter])).rows[0];
     if(collision){await client.query('ROLLBACK');return res.status(409).json({ok:false,message:'That rent reference is already assigned to another customer login. Use a unique reference.'});}
