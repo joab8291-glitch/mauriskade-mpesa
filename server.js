@@ -37,6 +37,7 @@ const {
   DATABASE_URL,
   HYDRO_BASE_URL,
   HYDRO_TOKEN,
+  ALLOW_INSECURE_HYDRO_HTTP = 'false',
   HYDRO_COMPANY_ID = '10185',
   BUSINESS_NAME = 'Mauriskade Apartments',
   PRICE_PER_M3 = '120',
@@ -66,6 +67,8 @@ if (ADMIN_KEY && ADMIN_KEY.length < 12) {
   process.exit(1);
 }
 if (!ADMIN_KEY) console.warn('ADMIN_KEY is not set: the admin panel is switched off, so no logins can be created.');
+const allowInsecureHydroHttp = String(ALLOW_INSECURE_HYDRO_HTTP).trim().toLowerCase() === 'true';
+if (allowInsecureHydroHttp) console.warn('SECURITY WARNING: Hydro HTTP is explicitly enabled. Hydro bearer credentials and API data are not encrypted in transit. Use only on a trusted private network or temporary controlled test.');
 
 // Supabase session pooler is capped at 15 clients; leave capacity for administration and scheduled jobs.
 const pool = new Pool({ connectionString: DATABASE_URL, max: 5, connectionTimeoutMillis: 10000, idleTimeoutMillis: 30000 });
@@ -234,11 +237,14 @@ const meView = (u) => ({
 /* --------------------------- Hydro IoT client --------------------------- */
 
 async function hydro(method, apiPath, body, timeoutMs = 20000) {
-  // Hydro credentials and recharge tokens must never cross an unencrypted network path.
+  // HTTPS is the safe default. Plain HTTP is available only through an explicit
+  // environment opt-in for a controlled/private network while the provider HTTPS endpoint is pending.
   let hydroUrl;
-  try { hydroUrl = new URL(HYDRO_BASE_URL); } catch { throw new Error('Hydro base URL is invalid. Configure the provider HTTPS endpoint.'); }
-  if (hydroUrl.protocol !== 'https:' || hydroUrl.username || hydroUrl.password) {
-    throw new Error('Hydro API is blocked because its endpoint is not a credential-safe HTTPS URL. Obtain HTTPS or a private encrypted tunnel from Hydro before enabling meter operations.');
+  try { hydroUrl = new URL(HYDRO_BASE_URL); } catch { throw new Error('Hydro base URL is invalid.'); }
+  const secureProtocol = hydroUrl.protocol === 'https:';
+  const explicitlyAllowedHttp = hydroUrl.protocol === 'http:' && allowInsecureHydroHttp;
+  if ((!secureProtocol && !explicitlyAllowedHttp) || hydroUrl.username || hydroUrl.password) {
+    throw new Error('Hydro API URL is blocked. Use HTTPS, or explicitly set ALLOW_INSECURE_HYDRO_HTTP=true for a controlled HTTP connection.');
   }
   const r = await fetch(`${HYDRO_BASE_URL}${apiPath}`, {
     method,

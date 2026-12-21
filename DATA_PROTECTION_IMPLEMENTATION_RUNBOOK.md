@@ -92,3 +92,8 @@ node --check scripts/run-data-retention.js
 ```
 
 Do not run destructive retention or National ID migration scripts against production until the production backup has been verified and the exact target database has been confirmed.
+
+
+## 8. Temporary Hydro HTTP compatibility
+
+The backend continues to prefer HTTPS and blocks plain HTTP by default. If the Hydro provider currently exposes only an HTTP endpoint, the backend can be explicitly configured with `ALLOW_INSECURE_HYDRO_HTTP=true` and the exact `HYDRO_BASE_URL=http://...` supplied by the provider. This is a documented security exception, not an encrypted connection: the Hydro bearer token, meter data and recharge requests can be observed or modified in transit. Enable it only for a controlled temporary test or a trusted private network/VPN, restrict outbound access to the provider host, monitor requests, and disable the flag as soon as Hydro HTTPS or a private encrypted tunnel is available. Never use HTTP over public/untrusted Wi-Fi or networks.
