@@ -586,7 +586,10 @@ function registerRentWorkflowRoutes({app,pool,env={}}){
  // Backup export is an encrypted, checksummed data package; it is not stored on Render's ephemeral disk.
  app.get(base+'/backups/export',owner,wrap(async(req,res)=>{
   const secret=String(env.RENT_BACKUP_ENCRYPTION_KEY||'');if(secret.length<32)return res.status(503).json({ok:false,message:'Set RENT_BACKUP_ENCRYPTION_KEY (at least 32 characters) before exporting an encrypted backup.'});
-  const data={format:'mauriskade-rent-backup-v1',createdAt:new Date().toISOString(),tables:{}};for(const t of BACKUP_TABLES)data.tables[t]=(await pool.query('SELECT * FROM '+t)).rows;
+  const tableRows=await pool.query("SELECT table_name FROM information_schema.tables WHERE table_schema='public' AND table_type='BASE TABLE' AND table_name NOT LIKE 'pg_%' ORDER BY table_name");
+  const backupTables=tableRows.rows.map(r=>r.table_name).filter(t=>/^[a-z_][a-z0-9_]*$/.test(t));
+  const data={format:'mauriskade-rent-backup-v1',createdAt:new Date().toISOString(),tables:{}};
+  for(const t of backupTables)data.tables[t]=(await pool.query('SELECT * FROM public."'+t+'"')).rows;
   const payload=encryptBackup(data,secret),digest=sha256(payload);
   await audit(pool,req,'RENT_BACKUP_EXPORTED',{bytes:payload.length,sha256:digest,createdAt:data.createdAt});res.setHeader('Content-Type','application/octet-stream');res.setHeader('Content-Disposition','attachment; filename="mauriskade-system-backup-'+today()+'.mrbk"');res.setHeader('X-Backup-SHA256',digest);res.send(payload);
  }));
@@ -594,8 +597,12 @@ function registerRentWorkflowRoutes({app,pool,env={}}){
   const secret=String(env.RENT_BACKUP_ENCRYPTION_KEY||''),encoded=String(req.body&&req.body.fileBase64||'');if(secret.length<32||!encoded||encoded.length>80*1024*1024)return res.status(400).json({ok:false,message:'Provide a valid encrypted backup file and configured encryption key.'});
   let data,payload;try{payload=Buffer.from(encoded,'base64');data=decryptBackup(payload,secret);}catch(e){return res.status(400).json({ok:false,message:'Backup authentication/decryption failed. The archive may be corrupt or the key may be wrong.'});}
   if(data.format!=='mauriskade-rent-backup-v1'||!data.tables||typeof data.tables!=='object')return res.status(400).json({ok:false,message:'Backup format is not supported.'});
+  const tableNames=Object.keys(data.tables).sort();
+  if(!tableNames.length||tableNames.some(t=>!/^[a-z_][a-z0-9_]*$/.test(t)))return res.status(400).json({ok:false,message:'Backup contains an invalid or empty table list.'});
   const client=await pool.connect();let rows=0,checked=0;const detail={};
-  try{await client.query('BEGIN');for(const t of BACKUP_TABLES){const values=data.tables[t];if(!Array.isArray(values))throw new Error('Missing table in archive: '+t);await client.query(`CREATE TEMP TABLE restore_${t} (LIKE public.${t} INCLUDING ALL) ON COMMIT DROP`);if(values.length)await client.query(`INSERT INTO restore_${t} SELECT * FROM jsonb_populate_recordset(NULL::restore_${t},$1::jsonb)`,[JSON.stringify(values)]);const n=Number((await client.query(`SELECT count(*)::int n FROM restore_${t}`)).rows[0].n);if(n!==values.length)throw new Error('Restore row count mismatch for '+t);rows+=n;checked++;detail[t]=n;}await client.query('COMMIT');}
+  try{await client.query('BEGIN');for(const t of tableNames){const values=data.tables[t];if(!Array.isArray(values))throw new Error('Missing table in archive: '+t);
+    const exists=await client.query("SELECT 1 FROM information_schema.tables WHERE table_schema='public' AND table_type='BASE TABLE' AND table_name=$1",[t]);if(!exists.rowCount)throw new Error('Backup table is not present in this database: '+t);
+    await client.query(`CREATE TEMP TABLE restore_${t} (LIKE public."${t}" INCLUDING ALL) ON COMMIT DROP`);if(values.length)await client.query(`INSERT INTO restore_${t} SELECT * FROM jsonb_populate_recordset(NULL::restore_${t},$1::jsonb)`,[JSON.stringify(values)]);const n=Number((await client.query(`SELECT count(*)::int n FROM restore_${t}`)).rows[0].n);if(n!==values.length)throw new Error('Restore row count mismatch for '+t);rows+=n;checked++;detail[t]=n;}await client.query('COMMIT');}
   catch(e){await client.query('ROLLBACK').catch(()=>{});await pool.query("INSERT INTO rent_backup_tests(file_sha256,tables_tested,rows_tested,status,details,tested_by) VALUES($1,$2,$3,'failed',$4::jsonb,$5)",[sha256(payload),checked,rows,JSON.stringify({error:e.message,detail}),actor(req).id]);return res.status(422).json({ok:false,message:'Staging restore verification failed: '+e.message});}finally{client.release();}
   await pool.query("INSERT INTO rent_backup_tests(file_sha256,tables_tested,rows_tested,status,details,tested_by) VALUES($1,$2,$3,'passed',$4::jsonb,$5)",[sha256(payload),checked,rows,JSON.stringify({format:data.format,createdAt:data.createdAt,detail}),actor(req).id]);await audit(pool,req,'RENT_BACKUP_RESTORE_TEST_PASSED',{sha256:sha256(payload),tables:checked,rows});res.json({ok:true,verified:true,mode:'isolated temporary-table restore test; production records were not modified',tablesTested:checked,rowsTested:rows,sha256:sha256(payload)});
  }));
