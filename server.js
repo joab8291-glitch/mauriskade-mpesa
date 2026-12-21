@@ -1262,7 +1262,7 @@ app.get('/api/admin/tenant-accounts', wrap(async (req, res) => {
             l.start_date,l.end_date,COALESCE(l.tenant_phone,m.phone) AS phone,
             m.tenant_name AS meter_tenant,m.flat,m.hydro_label
        FROM rent_leases l
-       LEFT JOIN LATERAL (SELECT account.* FROM users account WHERE account.rent_lease_id=l.id OR (account.rent_lease_id IS NULL AND l.meter_code IS NOT NULL AND account.meter_code=l.meter_code) ORDER BY (account.rent_lease_id=l.id) DESC,account.created_at DESC LIMIT 1) u ON true
+       LEFT JOIN LATERAL (SELECT account.* FROM users account WHERE account.rent_lease_id=l.id OR (account.rent_lease_id IS NULL AND l.status='active' AND l.start_date<=(now() AT TIME ZONE 'Africa/Nairobi')::date AND (l.end_date IS NULL OR l.end_date>=(now() AT TIME ZONE 'Africa/Nairobi')::date) AND l.meter_code IS NOT NULL AND account.meter_code=l.meter_code) ORDER BY (account.rent_lease_id=l.id) DESC,account.created_at DESC LIMIT 1) u ON true
        LEFT JOIN meters m ON m.meter_code=l.meter_code
       WHERE ($1='' OR l.tenant_name ILIKE '%'||$1||'%' OR l.unit_label ILIKE '%'||$1||'%' OR l.rent_account_ref ILIKE '%'||$1||'%' OR COALESCE(l.meter_code,'') ILIKE '%'||$1||'%')
       UNION ALL
@@ -1271,7 +1271,7 @@ app.get('/api/admin/tenant-accounts', wrap(async (req, res) => {
             NULL::text AS tenancy_status,NULL::date AS start_date,NULL::date AS end_date,
             m.phone,m.tenant_name AS meter_tenant,m.flat,m.hydro_label
        FROM users u LEFT JOIN meters m ON m.meter_code=u.meter_code
-       WHERE NOT EXISTS (SELECT 1 FROM rent_leases l WHERE l.id=u.rent_lease_id OR (u.rent_lease_id IS NULL AND u.meter_code IS NOT NULL AND l.meter_code=u.meter_code))
+       WHERE NOT EXISTS (SELECT 1 FROM rent_leases l WHERE l.id=u.rent_lease_id OR (u.rent_lease_id IS NULL AND u.meter_code IS NOT NULL AND l.status='active' AND l.start_date<=(now() AT TIME ZONE 'Africa/Nairobi')::date AND (l.end_date IS NULL OR l.end_date>=(now() AT TIME ZONE 'Africa/Nairobi')::date) AND l.meter_code=u.meter_code))
          AND ($1='' OR u.username ILIKE '%'||$1||'%' OR COALESCE(m.tenant_name,'') ILIKE '%'||$1||'%' OR COALESCE(m.flat,'') ILIKE '%'||$1||'%' OR COALESCE(u.meter_code,'') ILIKE '%'||$1||'%')
       ORDER BY lease_tenant NULLS LAST,username
       LIMIT 500`, [q]);
