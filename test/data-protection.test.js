@@ -8,7 +8,7 @@ const {encryptNationalId,decryptNationalId,maskNationalId,newTotpSecret,totpCode
 test('National ID uses authenticated encryption and never stores the clear value',()=>{
  const id='12345678',cipher=encryptNationalId(id);
  assert.notEqual(cipher,id);assert.match(cipher,/^v1\./);assert.equal(decryptNationalId(cipher),id);assert.equal(maskNationalId(id),'•••••678');
- assert.throws(()=>decryptNationalId(cipher.slice(0,-1)+'A'));
+ const tampered=cipher.split('.'); tampered[2]=(tampered[2][0]==='A'?'B':'A')+tampered[2].slice(1); assert.throws(()=>decryptNationalId(tampered.join('.')));
 });
 test('encryption refuses missing or incorrectly sized keys',()=>{
  const previous=process.env.NATIONAL_ID_ENCRYPTION_KEY;
