@@ -233,6 +233,12 @@ const meView = (u) => ({
 /* --------------------------- Hydro IoT client --------------------------- */
 
 async function hydro(method, apiPath, body, timeoutMs = 20000) {
+  // Hydro credentials and recharge tokens must never cross an unencrypted network path.
+  let hydroUrl;
+  try { hydroUrl = new URL(HYDRO_BASE_URL); } catch { throw new Error('Hydro base URL is invalid. Configure the provider HTTPS endpoint.'); }
+  if (hydroUrl.protocol !== 'https:' || hydroUrl.username || hydroUrl.password) {
+    throw new Error('Hydro API is blocked because its endpoint is not a credential-safe HTTPS URL. Obtain HTTPS or a private encrypted tunnel from Hydro before enabling meter operations.');
+  }
   const r = await fetch(`${HYDRO_BASE_URL}${apiPath}`, {
     method,
     headers: { Authorization: `Bearer ${HYDRO_TOKEN}`, 'Content-Type': 'application/json' },
@@ -515,6 +521,14 @@ async function issueToken(id, verifyHydroRecord = false) {
 
     if (res.code === 0 && /^\d{20}$/.test(String(res.data))) {
       const token = String(res.data);
+      // Persist the irreversible provider result before any follow-up lookup.
+      // If Hydro's history endpoint is unavailable, review can recover this exact token
+      // without ever issuing a second recharge.
+      await pool.query(
+        `UPDATE transactions SET status='NEEDS_REVIEW', token=$2,
+                last_error='Hydro returned a token; verifying the matching recharge record. Do not retry.',
+                updated_at=now() WHERE id=$1 AND status='ISSUING'`,
+        [id, token]);
       if (verifyHydroRecord) {
         // Manual Paybill water payments are not complete until Hydro's own
         // recharge ledger confirms this exact token, meter and paid amount.
@@ -665,7 +679,8 @@ app.post('/api/auth/login', loginLimit, wrap(async (req, res) => {
     return bad();
   }
   if (u.locked_until && new Date(u.locked_until) > new Date()) {
-    return res.status(429).json({ ok: false, message: 'Too many wrong attempts. Try again in 15 minutes.' });
+    // Same response as an unknown username or wrong password; do not reveal account existence.
+    return bad();
   }
   if (!(await verifyPassword(password, u.password_hash))) {
     await pool.query(
@@ -844,6 +859,22 @@ app.post('/api/mpesa/callback/:secret', async (req, res) => {
     if (!cb || !cb.CheckoutRequestID) return;
     const checkoutId = String(cb.CheckoutRequestID);
     log('MPESA_CALLBACK', { checkoutId, resultCode: cb.ResultCode, resultDesc: cb.ResultDesc });
+
+    // The callback URL secret is only one authentication layer. Confirm the checkout
+    // independently with Safaricom before crediting a rent or water ledger.
+    let confirmation;
+    try { confirmation = await stkQuery(checkoutId); }
+    catch (e) {
+      log('MPESA_CALLBACK_STK_QUERY_UNAVAILABLE', { checkoutId, error: e.message });
+      return; // leave pending for the normal reconciliation worker
+    }
+    if (String(confirmation.ResponseCode) !== '0' || String(confirmation.ResultCode) !== '0') {
+      log('MPESA_CALLBACK_NOT_CONFIRMED_BY_STK_QUERY', {
+        checkoutId, responseCode: confirmation.ResponseCode, resultCode: confirmation.ResultCode,
+      });
+      return;
+    }
+
     if (await processRentStkCallback(pool, checkoutId, cb, issueToken)) return; // Rent-only stays isolated; combined rows are split only after total verification.
     const code = Number(cb.ResultCode);
     if (!Number.isFinite(code)) { log('callback without ResultCode', checkoutId); return; }
@@ -1335,6 +1366,17 @@ app.post('/api/admin/review/:id', wrap(async (req, res) => {
     return res.status(400).json({ ok: false, message: 'Unknown action' });
   }
 
+  // A stored token means Hydro may already have credited the meter. Never recharge
+  // again or replace that token through the review endpoint.
+  if (cur.token) {
+    return res.status(409).json({ ok: false, message: 'A Hydro token is already stored for this payment. Verify it against Hydro records; retry and token replacement are blocked.' });
+  }
+  // The requested amount is not proof of the amount received. Mismatches require
+  // independent Paybill/Safaricom reconciliation; ordinary adopt/retry is prohibited.
+  if (/^Amount mismatch/i.test(String(cur.last_error || ''))) {
+    return res.status(409).json({ ok: false, message: 'Amount mismatch: retry and adopt are blocked. Reconcile the actual M-Pesa amount and receipt before any manual correction.' });
+  }
+
   // Both remaining actions give the customer water, so payment must be on record.
   if (!cur.mpesa_receipt) {
     if (confirmedPaid === true && receipt) {
@@ -1346,7 +1388,10 @@ app.post('/api/admin/review/:id', wrap(async (req, res) => {
 
   if (action === 'adopt') {
     if (!/^\d{20}$/.test(String(token || ''))) return res.status(400).json({ ok: false, message: 'token must be 20 digits' });
-    const inRecords = (await fetchRecords(cur.meter_number)).some((r) => r.rechargePassword === token);
+    const inRecords = (await fetchRecords(cur.meter_number)).some((r) =>
+      String(r.rechargePassword || '') === String(token)
+      && String(r.meterCode || '') === String(cur.meter_number)
+      && Number(r.rechargeAmount) === Number(cur.amount));
     if (!inRecords) return res.status(404).json({ ok: false, message: 'That token is not in this meter\'s recharge records.' });
     const used = await pool.query(`SELECT 1 FROM transactions WHERE token=$1`, [token]);
     if (used.rowCount) return res.status(409).json({ ok: false, message: 'That token already belongs to another transaction.' });
@@ -1358,8 +1403,12 @@ app.post('/api/admin/review/:id', wrap(async (req, res) => {
   }
 
   // retry: the person has checked the records and decided no token was issued
-  await pool.query(
-    `UPDATE transactions SET status='RETRY', attempts=0, next_retry_at=now(), updated_at=now() WHERE id=$1`, [id]);
+  const queued = await pool.query(
+    `UPDATE transactions SET status='RETRY', attempts=0, next_retry_at=now(), updated_at=now()
+      WHERE id=$1 AND status='NEEDS_REVIEW' AND token IS NULL
+        AND (last_error IS NULL OR last_error NOT LIKE 'Amount mismatch%')
+      RETURNING id`, [id]);
+  if (!queued.rowCount) return res.status(409).json({ ok: false, message: 'This payment is no longer eligible for a retry. Refresh the review queue and reconcile it manually.' });
   res.json({ ok: true, message: 'Queued. The worker will issue the token within 30 seconds.' });
 }));
 
