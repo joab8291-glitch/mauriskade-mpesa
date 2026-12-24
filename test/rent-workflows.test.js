@@ -1081,3 +1081,53 @@ test('an open rent dispute holds reminders until a manager resolves it', async (
     await f.close();
   }
 });
+
+test('occupancy and rent reports count registered property units, including unmetered and legacy-linked tenancies', async () => {
+  const f = await fixture();
+  try {
+    const property = (await f.query("INSERT INTO properties(name) VALUES('Occupancy Regression Property') RETURNING id", [])).rows[0];
+    const first = await f.lease({ meter: 'OCC-REG-1', tenant: 'Occupied Direct', unit: 'A1', ref: 'RENT-OCC001' });
+    const second = await f.lease({ meter: 'OCC-REG-2', tenant: 'Occupied Legacy', unit: 'A2', ref: 'RENT-OCC002' });
+    const expired = await f.lease({ meter: 'OCC-REG-3', tenant: 'Former Tenant', unit: 'A3', ref: 'RENT-OCC003' });
+    await f.query("UPDATE rent_leases SET property_unit_id=NULL WHERE id=$1", [second.id]);
+    await f.query("UPDATE rent_leases SET start_date=$2::date,end_date=$3::date WHERE id=$1", [
+      expired.id,
+      new Date(Date.now() + 3 * 3600000 - 20 * 86400000).toISOString().slice(0, 10),
+      new Date(Date.now() + 3 * 3600000 - 86400000).toISOString().slice(0, 10),
+    ]);
+
+    const units = (await f.query(
+      "INSERT INTO property_units(property_id,meter_code,unit_label,status) VALUES($1,'OCC-REG-1','A1','available'),($1,'OCC-REG-2','A2','available'),($1,'OCC-REG-3','A3','available'),($1,NULL,'A4','unavailable'),($1,NULL,'A5','available'),($1,NULL,'A6','available'),($1,NULL,'A7','available'),($1,NULL,'A8','available'),($1,NULL,'A9','available'),($1,NULL,'A10','available') RETURNING id,unit_label",
+      [property.id]
+    )).rows;
+    const firstUnit = units.find(x => x.unit_label === 'A1');
+    await f.query('UPDATE rent_leases SET property_unit_id=$2 WHERE id=$1', [first.id, firstUnit.id]);
+    // Simulate a legacy inconsistent state: an occupied unit was previously marked unavailable.
+    // Occupancy must take precedence so the dashboard categories never double-count it.
+    await f.query("UPDATE property_units SET status='unavailable' WHERE id=$1", [firstUnit.id]);
+
+    await f.registerCoreRentRoutes();
+    const report = await f.call('GET', '/api/admin/rent/reports?from=2000-01-01&to=2099-12-31', {}, 'manager', 'occupancy-manager');
+    assert.equal(report.statusCode, 200);
+    assert.equal(Number(report.body.summary.units), 10, 'all registered property units count, including those without meters');
+    assert.equal(Number(report.body.summary.occupied), 2, 'occupied counts distinct units and supports the legacy meter-code link');
+    assert.equal(Number(report.body.summary.vacant), 7, 'unavailable and occupied units are not reported vacant');
+    assert.equal(Number(report.body.summary.unavailable), 1);
+
+    const occupancy = await f.call('GET', '/api/admin/rent/occupancy', {}, 'manager', 'occupancy-manager');
+    assert.equal(occupancy.statusCode, 200);
+    const propertyOccupancy = occupancy.body.items.find(x => x.property_name === 'Occupancy Regression Property');
+    assert.ok(propertyOccupancy);
+    assert.equal(Number(propertyOccupancy.total_units), 10);
+    assert.equal(Number(propertyOccupancy.occupied), 2);
+    assert.equal(Number(propertyOccupancy.vacant), 7);
+    assert.equal(Number(propertyOccupancy.unavailable), 1);
+
+    const rejectedAvailabilityChange = await f.call('PATCH', '/api/admin/rent/units/'+firstUnit.id, {
+      propertyId: property.id, unitLabel: 'A1', meterCode: 'OCC-REG-1', status: 'unavailable'
+    }, 'manager', 'occupancy-manager');
+    assert.equal(rejectedAvailabilityChange.statusCode, 409, 'an occupied unit cannot be marked unavailable');
+  } finally {
+    await f.close();
+  }
+});
