@@ -724,9 +724,18 @@ function registerRentRoutes({app,pool,requireUser,requireReady,normPhone,darajaP
     COALESCE((SELECT sum(balance) FROM period_charges),0)::bigint outstanding,
     COALESCE((SELECT sum(balance) FROM period_charges WHERE due_date<$3::date AND balance>0),0)::bigint overdue,
     (SELECT count(*) FROM period_charges WHERE balance>0)::int accounts_with_balance,
-    (SELECT count(*) FROM rent_leases WHERE status='active' AND start_date<=$3::date AND (end_date IS NULL OR end_date>=$3::date))::int occupied,
-    (SELECT count(*) FROM meters)::int units,
-    (SELECT count(*) FROM meters m WHERE NOT EXISTS(SELECT 1 FROM rent_leases l WHERE l.meter_code=m.meter_code AND l.status='active' AND l.start_date<=$3::date AND (l.end_date IS NULL OR l.end_date>=$3::date)))::int vacant,
+    (SELECT count(*) FROM property_units u WHERE EXISTS(
+      SELECT 1 FROM rent_leases l
+      WHERE l.status='active' AND l.start_date<=$3::date AND (l.end_date IS NULL OR l.end_date>=$3::date)
+        AND (l.property_unit_id=u.id OR (l.property_unit_id IS NULL AND l.meter_code=u.meter_code))
+    ))::int occupied,
+    (SELECT count(*) FROM property_units)::int units,
+    (SELECT count(*) FROM property_units u WHERE u.status='available' AND NOT EXISTS(
+      SELECT 1 FROM rent_leases l
+      WHERE l.status='active' AND l.start_date<=$3::date AND (l.end_date IS NULL OR l.end_date>=$3::date)
+        AND (l.property_unit_id=u.id OR (l.property_unit_id IS NULL AND l.meter_code=u.meter_code))
+    ))::int vacant,
+    (SELECT count(*) FROM property_units WHERE status='unavailable')::int unavailable,
     (SELECT count(*) FROM rent_payments p WHERE (p.status IN ('unallocated','review') OR p.lease_id IS NULL) AND COALESCE(p.transaction_time,p.created_at)::date BETWEEN $1::date AND $2::date)::int unmatched_payments,
     (SELECT count(*) FROM (SELECT p.id FROM rent_payments p JOIN rent_allocations a ON a.payment_id=p.id AND a.reversed_at IS NULL WHERE COALESCE(p.transaction_time,p.created_at)::date BETWEEN $1::date AND $2::date GROUP BY p.id,p.amount HAVING sum(a.amount)>0 AND sum(a.amount)<p.amount) partials)::int partial_payments,
     (COALESCE((SELECT sum(p.amount-COALESCE((SELECT sum(a.amount) FROM rent_allocations a WHERE a.payment_id=p.id AND a.reversed_at IS NULL),0)) FROM rent_payments p WHERE p.status IN ('confirmed','allocated') AND p.lease_id IS NOT NULL),0)-COALESCE((SELECT sum(amount) FROM rent_credit_refunds WHERE status IN ('approved','paid')),0)-COALESCE((SELECT sum(amount) FROM rent_credit_transfers WHERE status='posted'),0)-COALESCE((SELECT sum(amount) FROM rent_service_reallocations WHERE direction='rent_to_internet'),0))::bigint excess_credit
