@@ -28,6 +28,7 @@ const { Pool } = require('pg');
 const { registerRentRoutes, processRentStkCallback, processRentC2B, makeReceiptPdf } = require('./rent');
 const { registerRentWorkflowRoutes, runRentAutomation } = require('./rent-workflows');
 const { staffRouteAllowed } = require('./staff-permissions');
+const { getAdminSummaryMetrics } = require('./dashboard-summary');
 const { encryptWithKey, decryptWithKey, newTotpSecret, findTotpCounter, verifyTotp } = require('./data-protection');
 
 const scrypt = promisify(crypto.scrypt);
@@ -1190,22 +1191,10 @@ registerRentRoutes({ app, pool, requireUser, requireReady, normPhone, darajaPost
 registerRentWorkflowRoutes({ app, pool, env: process.env });
 
 app.get('/api/admin/summary', wrap(async (_req, res) => {
-  const r = (await pool.query(
-    `SELECT (SELECT count(*) FROM meters)::int AS meters,
-            (SELECT count(*) FROM users)::int AS logins,
-            (SELECT count(*) FROM meters m LEFT JOIN users u ON u.meter_code=m.meter_code WHERE u.id IS NULL)::int AS without_login,
-            (SELECT count(*) FROM transactions WHERE status='NEEDS_REVIEW')::int AS needs_review,
-            (SELECT count(*) FROM transactions WHERE last_error LIKE 'Amount mismatch%' AND status <> 'NEEDS_REVIEW')::int AS amount_mismatches,
-            COALESCE(m.n, 0)::int AS topups_month, COALESCE(m.amt, 0)::bigint AS revenue_month, COALESCE(m.vol, 0)::float AS volume_month
-       FROM (SELECT 1) one
-       LEFT JOIN (SELECT count(*) AS n, sum(amount) AS amt, sum(water_volume) AS vol FROM transactions
-                   WHERE status='TOKEN_ISSUED'
-                     AND created_at >= date_trunc('month', now() AT TIME ZONE 'Africa/Nairobi') AT TIME ZONE 'Africa/Nairobi') m ON true`)).rows[0];
-  // amountMismatches: tokens already issued where M-Pesa reported a different amount than requested.
-  // *Month figures count completed top-ups (token issued) since the 1st of this month, Nairobi time.
-  res.json({ ok: true, meters: r.meters, logins: r.logins, withoutLogin: r.without_login, needsReview: r.needs_review,
-    amountMismatches: r.amount_mismatches, topupsMonth: r.topups_month, revenueMonth: Number(r.revenue_month),
-    volumeMonth: Number(r.volume_month) });
+  const r = await getAdminSummaryMetrics(pool);
+  // Meter-linked and rent-only tenant accounts are separate populations.
+  // Month figures count completed water top-ups (token issued) since the 1st of this month, Nairobi time.
+  res.json({ ok: true, ...r });
 }));
 
 // Completed top-ups per day (Nairobi time) for the dashboard chart. Days with none come back as zeros.
