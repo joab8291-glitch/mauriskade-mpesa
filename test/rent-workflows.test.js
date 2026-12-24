@@ -1102,6 +1102,9 @@ test('occupancy and rent reports count registered property units, including unme
     )).rows;
     const firstUnit = units.find(x => x.unit_label === 'A1');
     await f.query('UPDATE rent_leases SET property_unit_id=$2 WHERE id=$1', [first.id, firstUnit.id]);
+    // Simulate a legacy inconsistent state: an occupied unit was previously marked unavailable.
+    // Occupancy must take precedence so the dashboard categories never double-count it.
+    await f.query("UPDATE property_units SET status='unavailable' WHERE id=$1", [firstUnit.id]);
 
     await f.registerCoreRentRoutes();
     const report = await f.call('GET', '/api/admin/rent/reports?from=2000-01-01&to=2099-12-31', {}, 'manager', 'occupancy-manager');
@@ -1119,6 +1122,11 @@ test('occupancy and rent reports count registered property units, including unme
     assert.equal(Number(propertyOccupancy.occupied), 2);
     assert.equal(Number(propertyOccupancy.vacant), 7);
     assert.equal(Number(propertyOccupancy.unavailable), 1);
+
+    const rejectedAvailabilityChange = await f.call('PATCH', '/api/admin/rent/units/'+firstUnit.id, {
+      propertyId: property.id, unitLabel: 'A1', meterCode: 'OCC-REG-1', status: 'unavailable'
+    }, 'manager', 'occupancy-manager');
+    assert.equal(rejectedAvailabilityChange.statusCode, 409, 'an occupied unit cannot be marked unavailable');
   } finally {
     await f.close();
   }
