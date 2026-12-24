@@ -10,6 +10,7 @@ const { PGlite } = require('@electric-sql/pglite');
 const { registerRentWorkflowRoutes, runRentAutomation, parseCsv, csvDate } = require('../rent-workflows');
 const { createReceipt, generateCharges, registerRentRoutes } = require('../rent');
 const { staffRouteAllowed } = require('../staff-permissions');
+const { getAdminSummaryMetrics } = require('../dashboard-summary');
 
 const schema = fs.readFileSync(path.join(__dirname, '..', 'schema.sql'), 'utf8');
 const today = () => new Date(Date.now() + 3 * 3600000).toISOString().slice(0, 10);
@@ -1130,4 +1131,54 @@ test('occupancy and rent reports count registered property units, including unme
   } finally {
     await f.close();
   }
+});
+
+
+test('admin dashboard separates meter-linked logins from rent-only tenant accounts', async () => {
+  const f = await fixture();
+  try {
+    await f.query("INSERT INTO meters(meter_code,flat) VALUES('DASH-M1','A1'),('DASH-M2','A2')");
+    await f.query("INSERT INTO users(meter_code,username,password_hash) VALUES('DASH-M1','dash.meter','scrypt$test$hash')");
+    const property=(await f.query("INSERT INTO properties(name) VALUES('Dashboard Rent Only') RETURNING id")).rows[0];
+    const unit=(await f.query("INSERT INTO property_units(property_id,unit_label) VALUES($1,'SHOP-01') RETURNING id",[property.id])).rows[0];
+    const lease=(await f.query("INSERT INTO rent_leases(meter_code,tenant_name,unit_label,rent_account_ref,rent_amount,billing_frequency,start_date,due_day,property_unit_id) VALUES(NULL,'Rent Only Dashboard Tenant','SHOP-01','RENT-DASH1',4000,'monthly',current_date,1,$1) RETURNING id",[unit.id])).rows[0];
+    await f.query("INSERT INTO users(meter_code,rent_lease_id,username,password_hash) VALUES(NULL,$1,'dash.rentonly','scrypt$test$hash')",[lease.id]);
+    const metrics=await getAdminSummaryMetrics(f.pool);
+    assert.equal(Number(metrics.meters),2);
+    assert.equal(Number(metrics.logins),1,'only meter-linked accounts count as meter logins');
+    assert.equal(Number(metrics.rentOnlyAccounts),1,'rent-only tenant accounts are reported separately');
+    assert.equal(Number(metrics.withoutLogin),1,'a meter without a linked user remains visible as missing');
+  } finally { await f.close(); }
+});
+
+test('Hydro meter sync requires an explicit property and never moves an existing meter mapping', async () => {
+  const f = await fixture();
+  try {
+    const p1=(await f.query("INSERT INTO properties(name) VALUES('Sync Property One') RETURNING id")).rows[0];
+    const p2=(await f.query("INSERT INTO properties(name) VALUES('Sync Property Two') RETURNING id")).rows[0];
+    await f.query("INSERT INTO meters(meter_code,flat) VALUES('SYNC-M1','A1'),('SYNC-M2','A2')");
+    const existing=(await f.query("INSERT INTO property_units(property_id,meter_code,unit_label) VALUES($1,'SYNC-M1','A1') RETURNING id",[p1.id])).rows[0];
+    let r=await f.call('POST','/api/admin/rent/units/sync',{},'manager','sync-manager');
+    assert.equal(r.statusCode,400,'sync without a selected property must not silently use the default property');
+    r=await f.call('POST','/api/admin/rent/units/sync',{propertyId:p2.id},'manager','sync-manager');
+    assert.equal(r.statusCode,200,JSON.stringify(r.body));
+    assert.equal(r.body.property,'Sync Property Two');
+    assert.equal(r.body.synced,1);
+    assert.equal(r.body.skipped,1);
+    assert.equal(r.body.remainingUnassigned,0);
+    assert.equal((await f.query("SELECT property_id FROM property_units WHERE meter_code='SYNC-M1'")).rows[0].property_id,p1.id);
+    assert.equal((await f.query("SELECT property_id FROM property_units WHERE meter_code='SYNC-M2'")).rows[0].property_id,p2.id);
+    assert.ok(existing.id);
+  } finally { await f.close(); }
+});
+
+test('background rent automation does not assign new Hydro meters to a default property', async () => {
+  const f = await fixture();
+  try {
+    await f.query("INSERT INTO properties(name) VALUES('Second Background Property')");
+    await f.query("INSERT INTO meters(meter_code,flat) VALUES('AUTO-UNMAPPED-1','A1')");
+    await runRentAutomation(f.pool,{});
+    assert.equal((await f.query("SELECT count(*)::int n FROM property_units WHERE meter_code='AUTO-UNMAPPED-1'")).rows[0].n,0);
+    assert.equal((await f.query("SELECT count(*)::int n FROM properties WHERE name='Mauriskade Apartments'")).rows[0].n,1);
+  } finally { await f.close(); }
 });
